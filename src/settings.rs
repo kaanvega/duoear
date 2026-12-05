@@ -1,4 +1,5 @@
-//! Calibration that survives restarts: %APPDATA%\duoear\settings.txt, key=value lines.
+//! Calibration that survives restarts, key=value lines in settings.txt:
+//! %APPDATA%\duoear on Windows, ~/Library/Application Support/duoear on macOS.
 
 use crate::engine::Ctl;
 use std::path::PathBuf;
@@ -17,8 +18,18 @@ impl Default for Settings {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn config_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library").join("Application Support"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn config_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?))
+}
+
 fn path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("duoear").join("settings.txt"))
+    Some(config_dir()?.join("duoear").join("settings.txt"))
 }
 
 pub fn load() -> Settings {
