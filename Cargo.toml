@@ -1,0 +1,10 @@
+[package]
+name = "duoear"
+version = "0.1.0"
+edition = "2021"
+description = "Plays PC audio on a wired headphone and a Bluetooth hearing aid at the same time, in sync"
+
+[dependencies]
+anyhow = "1"
+cpal = "0.16"
+crossterm = "0.29"
