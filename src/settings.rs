@@ -4,7 +4,8 @@
 //!
 //! The first four keys (offset_ms, mono, vol_a, vol_b) are the original format;
 //! files written by older versions still load. Unknown or malformed lines are
-//! ignored and the affected setting keeps its default.
+//! ignored and the affected setting keeps its default (or, for
+//! [`Settings::parse_with`] / [`load_with`], the value of the base settings).
 
 use crate::engine::Ctl;
 use crate::{DEFAULT_A, DEFAULT_B, DEFAULT_SRC};
@@ -24,6 +25,9 @@ pub struct Settings {
     pub b: String,
     /// Windows only: make the sink the default output while the session runs.
     pub manage_default_device: bool,
+    /// Tray GUI: the session was switched on when the program last ran, so it
+    /// starts on again. The console front end ignores it but keeps it.
+    pub enabled: bool,
 }
 
 impl Default for Settings {
@@ -36,6 +40,7 @@ impl Default for Settings {
             a: DEFAULT_A.into(),
             b: DEFAULT_B.into(),
             manage_default_device: false,
+            enabled: true,
         }
     }
 }
@@ -60,10 +65,18 @@ fn path() -> Option<PathBuf> {
 }
 
 pub fn load() -> Settings {
+    load_with(Settings::default())
+}
+
+/// Like [`load`], but keys missing from the file (or a missing file) take
+/// their value from `base` instead of from [`Settings::default`]. The tray GUI
+/// uses this to default `manage_default_device` to on while the console front
+/// end keeps its default of off.
+pub fn load_with(base: Settings) -> Settings {
     path()
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|text| Settings::parse(&text))
-        .unwrap_or_default()
+        .map(|text| Settings::parse_with(&text, base.clone()))
+        .unwrap_or(base)
 }
 
 /// Settings values live on one line, so line breaks cannot be stored.
@@ -73,7 +86,13 @@ fn one_line(value: &str) -> String {
 
 impl Settings {
     pub fn parse(text: &str) -> Self {
-        let mut s = Self::default();
+        Self::parse_with(text, Self::default())
+    }
+
+    /// Parses `text` on top of `base`: only keys present and valid in the text
+    /// change anything.
+    pub fn parse_with(text: &str, base: Self) -> Self {
+        let mut s = base;
         let text = text.trim_start_matches('\u{feff}');
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
@@ -91,6 +110,7 @@ impl Settings {
                 "manage_default_device" => {
                     s.manage_default_device = value.parse().unwrap_or(s.manage_default_device)
                 }
+                "enabled" => s.enabled = value.parse().unwrap_or(s.enabled),
                 _ => {}
             }
         }
@@ -99,7 +119,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\n",
+            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nenabled={}\n",
             self.offset_ms,
             self.mono,
             self.vol[0],
@@ -108,6 +128,7 @@ impl Settings {
             one_line(&self.a),
             one_line(&self.b),
             self.manage_default_device,
+            self.enabled,
         )
     }
 
@@ -158,6 +179,7 @@ mod tests {
             a: "EarPods = USB".into(), // '=' inside a value must survive
             b: "Phonak".into(),
             manage_default_device: true,
+            enabled: false,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -178,6 +200,33 @@ mod tests {
         assert_eq!(s.a, DEFAULT_A);
         assert_eq!(s.b, DEFAULT_B);
         assert!(!s.manage_default_device);
+        assert!(s.enabled, "a file without the key means enabled");
+    }
+
+    #[test]
+    fn enabled_key_parses_and_ignores_damaged_values() {
+        assert!(!Settings::parse("enabled=false").enabled);
+        assert!(Settings::parse("enabled=true").enabled);
+        assert!(Settings::parse("enabled=maybe").enabled, "unparsable bool keeps the default");
+    }
+
+    #[test]
+    fn parse_with_uses_the_base_for_missing_keys_only() {
+        let base = Settings { manage_default_device: true, offset_ms: 55, ..Settings::default() };
+        // Key absent: the base value wins (the GUI default of "manage default device on").
+        let s = Settings::parse_with("vol_a=70
+", base.clone());
+        assert!(s.manage_default_device);
+        assert_eq!((s.offset_ms, s.vol[0]), (55, 70));
+        // Key present: the file wins, also when it says false.
+        assert!(!Settings::parse_with("manage_default_device=false
+", base.clone()).manage_default_device);
+        // Damaged value: the base value stays.
+        assert!(Settings::parse_with("manage_default_device=maybe
+", base).manage_default_device);
+        // The plain parser (console front end) still defaults to off.
+        assert!(!Settings::parse("vol_a=70
+").manage_default_device);
     }
 
     #[test]

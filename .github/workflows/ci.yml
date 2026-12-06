@@ -24,4 +24,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: duoear-macos
-          path: target/release/duoear-cli
+          path: |
+            target/release/duoear
+            target/release/duoear-cli
+      - name: Upload Windows binary
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: duoear-windows
+          path: target/release/duoear.exe

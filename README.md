@@ -1,6 +1,6 @@
 # DuoEar
 
-Bilgisayar sesini kablolu kulaklığa ve Bluetooth işitme cihazına aynı anda, eşitlenmiş olarak çalar. Şu an arka uç kitaplığı (`duoear`) ve konsol arayüzü (`duoear-cli`); tepsi arayüzü sonra eklenecek (Windows 11 ve macOS).
+Bilgisayar sesini kablolu kulaklığa ve Bluetooth işitme cihazına aynı anda, eşitlenmiş olarak çalar. Arka uç kitaplığı (`duoear`), konsol arayüzü (`duoear-cli`) ve tepsi arayüzü (`duoear`, Windows 11 ve macOS) var.
 
 ## Nasıl çalışır
 
@@ -21,6 +21,17 @@ Tuşlar: `Sol/Sağ` ∓5 ms, `Aşağı/Yukarı` ∓1 ms, `[ ]` kablolu ses, `; '
 
 Seçenekler: `--list` cihazları gösterir; `--src`, `--a`, `--b` cihaz adının bir parçasıyla seçim yapar (kayıtlı ayardan önceliklidir, kaydedilmez); `--tick` tıkı açık başlatır; `--seconds N` N saniye çalışıp çıkar; `--manage-default` / `--no-manage-default` Windows varsayılan çıkışının yönetimini açar/kapatır.
 
+## Tepsi uygulaması (`duoear`)
+
+`target\release\duoear.exe` çalıştırılır: küçük bir pencere ve sistem tepsisi simgesi açılır. Pencerenin X düğmesi tepsiye gizler; kapatmak için tepsi simgesine sağ tıkla, **Çıkış**. Simgeye sol tık pencereyi açıp kapatır.
+
+- Açma/kapama anahtarı kapalıyken DuoEar hiçbir şeyi değiştirmez: Windows sesi normal çalışır. Açıkken yutak varsayılan çıkış olur (ayarlardan kapatılabilir) ve çıkışta geri verilir.
+- Kısayollar pencere gizliyken de çalışır: `Ctrl+Alt+Shift` + `Sağ/Sol` ±5 ms, `Yukarı/Aşağı` ±1 ms, `T` test tıkı, `D` aç/kapat.
+- Ayarlar bölümünde "Windows ile birlikte başlat" seçilirse program oturum açılışında gizli (`--minimized`) başlar.
+- İkinci kez başlatılırsa yeni ses oturumu açılmaz; çalışan uygulamanın penceresi öne gelir.
+- Hata ayıklama: `--log` olay günlüğünü `%APPDATA%\duoear\duoear-gui.log` dosyasına yazar, `--exit-after N` N saniye sonra normal çıkış yolundan kapanır.
+- Tepsi arayüzü, ayar dosyasında `manage_default_device` yoksa Windows varsayılan çıkış yönetimini açık başlatır; konsol arayüzünde varsayılan kapalıdır.
+
 ## Cihaz takılıp çıkarsa
 
 - Başlarken A ya da B bağlı olmak zorunda değil. Eksik cihaz "bağlı değil" görünür ve geri geldiğinde kendiliğinden çalmaya başlar (cihazlar yaklaşık saniyede bir taranır, akış hataları taramayı hemen tetikler).
@@ -37,7 +48,7 @@ Seçenekler: `--list` cihazları gösterir; `--src`, `--a`, `--b` cihaz adının
 
 ## Ayar dosyası
 
-`%APPDATA%\duoear\settings.txt` (anahtar=değer satırları). Eski dört anahtar (`offset_ms`, `mono`, `vol_a`, `vol_b`) aynen geçerlidir; yeni anahtarlar: `device_src`, `device_a`, `device_b` (cihaz adı parçaları; boş `device_b` "BT cihazı yok" demektir) ve `manage_default_device`. Bilinmeyen ya da bozuk satırlar yok sayılır.
+`%APPDATA%\duoear\settings.txt` (anahtar=değer satırları). Eski dört anahtar (`offset_ms`, `mono`, `vol_a`, `vol_b`) aynen geçerlidir; yeni anahtarlar: `device_src`, `device_a`, `device_b` (cihaz adı parçaları; boş `device_b` "BT cihazı yok" demektir), `manage_default_device` ve `enabled` (tepsi arayüzünün açık/kapalı durumu; konsol arayüzü yok sayar ama korur). Bilinmeyen ya da bozuk satırlar yok sayılır.
 
 ## macOS
 
@@ -66,4 +77,4 @@ cargo test
 cargo build --release
 ```
 
-Çıktılar `target/release/duoear-cli` (konsol arayüzü) ve `duoear` kitaplığıdır. Kitaplığın girişi `duoear::Session`: kendi ses iş parçacığını yönetir, `ctl()` ile canlı denetimleri, `status()` ile cihaz durumlarını verir, `set_devices(...)` ile cihazları çalışırken değiştirir. İleride yazılacak tepsi arayüzü `duoear` adlı ayrı bir ikili olacak.
+Çıktılar `target/release/duoear` (tepsi arayüzü), `target/release/duoear-cli` (konsol arayüzü) ve `duoear` kitaplığıdır. Kitaplığın girişi `duoear::Session`: kendi ses iş parçacığını yönetir, `ctl()` ile canlı denetimleri, `status()` ile cihaz durumlarını verir, `set_devices(...)` ile cihazları çalışırken değiştirir.
