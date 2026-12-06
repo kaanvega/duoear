@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>DuoEar · DE-1</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: radial-gradient(circle at 50% 30%, #2a2a2e 0%, #0e0e10 70%); display: grid; place-items: center; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; }
+  .app { position: relative; width: 380px; height: 690px; border-radius: 30px; padding: 22px 24px; user-select: none; color: #35322d;
+    background: linear-gradient(168deg, #f6f4ef 0%, #e6e2da 48%, #d2cdc3 100%);
+    box-shadow: 0 60px 120px rgba(0,0,0,.7), 0 12px 24px rgba(0,0,0,.4), inset 0 1.5px 0 #fff, inset 0 -3px 4px rgba(0,0,0,.22), inset 2px 0 2px rgba(255,255,255,.5), inset -2px 0 2px rgba(0,0,0,.08);
+    display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .app::before { content: ''; position: absolute; inset: 0; border-radius: 30px; pointer-events: none; opacity: .5; mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+  .screw { position: absolute; width: 11px; height: 11px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f4f1ea, #a8a297); box-shadow: inset 0 -1px 1px rgba(0,0,0,.4), 0 1px 0 rgba(255,255,255,.8); }
+  .screw::after { content: ''; position: absolute; left: 2px; right: 2px; top: 5px; height: 1.4px; background: #6d685f; transform: rotate(var(--r)); }
+  .row { position: relative; width: 100%; display: flex; align-items: center; justify-content: space-between; }
+  .brand { font-size: 17px; font-weight: 700; letter-spacing: -.01em; color: #2b2925; }
+  .brand span { font-size: 10px; font-weight: 700; letter-spacing: .2em; color: #8a8478; margin-left: 8px; }
+  .lbl { font-size: 9px; font-weight: 700; letter-spacing: .2em; color: #7b766b; text-shadow: 0 1px 0 rgba(255,255,255,.7); }
+  /* slide switch */
+  .sw { display: flex; align-items: center; gap: 8px; cursor: pointer; background: none; border: 0; padding: 0; font: inherit; }
+  .sw .slot { position: relative; width: 44px; height: 20px; border-radius: 10px; background: #2a2825; box-shadow: inset 0 2px 4px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.8); }
+  .sw .nub { position: absolute; top: 2px; left: 2px; width: 20px; height: 16px; border-radius: 8px; background: linear-gradient(#fdfcf9, #c9c4ba); box-shadow: 0 2px 3px rgba(0,0,0,.5); transition: left .16s cubic-bezier(.3,1.6,.5,1); }
+  .sw.on .nub { left: 22px; }
+  .sw .pip { width: 7px; height: 7px; border-radius: 50%; background: #8f897d; box-shadow: inset 0 1px 1px rgba(0,0,0,.4); transition: .2s; }
+  .sw.on .pip { background: var(--c, #ff6a1a); box-shadow: 0 0 9px 2px var(--c, #ff6a1a); }
+  /* oled */
+  .oled { position: relative; width: 100%; height: 104px; border-radius: 12px; background: #030303; overflow: hidden;
+    box-shadow: inset 0 3px 8px #000, 0 1.5px 0 rgba(255,255,255,.85), 0 -1px 0 rgba(0,0,0,.15); }
+  .oled canvas { width: 100%; height: 100%; display: block; }
+  .oled::after { content: ''; position: absolute; inset: 0; background: linear-gradient(115deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 38%); pointer-events: none; }
+  /* dial */
+  .stage { position: relative; width: 320px; height: 320px; }
+  #ring { position: absolute; inset: 0; width: 320px; height: 320px; }
+  .groove { position: absolute; left: 30px; top: 30px; width: 260px; height: 260px; border-radius: 50%; background: #171614;
+    box-shadow: inset 0 4px 10px #000, 0 1.5px 0 rgba(255,255,255,.9), 0 -1px 0 rgba(0,0,0,.2); }
+  .dial { position: absolute; left: 56px; top: 56px; width: 208px; height: 208px; border-radius: 50%; cursor: grab; touch-action: none;
+    background: repeating-conic-gradient(#d6d1c7 0 1.2deg, #9e988d 1.2deg 2.4deg);
+    box-shadow: 0 22px 30px rgba(0,0,0,.55), 0 6px 8px rgba(0,0,0,.4), inset 0 2px 2px rgba(255,255,255,.8), inset 0 -3px 4px rgba(0,0,0,.35); }
+  .dial:active { cursor: grabbing; }
+  .dial.locked { cursor: not-allowed; }
+  .bevel { position: absolute; inset: 13px; border-radius: 50%; background: linear-gradient(160deg, #fbfaf7, #b3ada2); box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+  .cap { position: absolute; inset: 17px; border-radius: 50%;
+    background: conic-gradient(from 35deg, #f8f6f1, #c8c2b8 8%, #f3f0ea 17%, #d6d1c7 27%, #faf8f4 38%, #bfb9ae 50%, #f4f1eb 61%, #cdc7bd 72%, #f9f7f2 84%, #c4beb3 93%, #f8f6f1);
+    box-shadow: inset 0 2px 3px rgba(255,255,255,.95), inset 0 -4px 8px rgba(0,0,0,.2); }
+  .dimple { position: absolute; left: 50%; top: 30px; width: 34px; height: 34px; margin-left: -17px; border-radius: 50%;
+    background: radial-gradient(circle at 50% 70%, #f3f0ea, #b9b3a8 70%); box-shadow: inset 0 4px 6px rgba(0,0,0,.45), inset 0 -2px 2px rgba(255,255,255,.9), 0 1px 0 rgba(255,255,255,.7); }
+  .dimple::after { content: ''; position: absolute; left: 14px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: #ff6a1a; box-shadow: 0 0 6px #ff6a1a; }
+  /* controls */
+  .ctl { width: 100%; display: grid; grid-template-columns: 1fr 104px 1fr; align-items: center; }
+  .mini { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .knob { position: relative; width: 58px; height: 58px; border-radius: 50%; cursor: ns-resize; touch-action: none;
+    background: conic-gradient(from 20deg, #f6f3ee, #c4beb4, #f6f3ee, #bcb6ab, #f6f3ee);
+    box-shadow: 0 8px 12px rgba(0,0,0,.4), 0 2px 3px rgba(0,0,0,.35), inset 0 1.5px 1px rgba(255,255,255,.9), inset 0 -2px 3px rgba(0,0,0,.25); }
+  .knob i { position: absolute; left: 50%; top: 6px; width: 3px; height: 15px; margin-left: -1.5px; border-radius: 2px; background: var(--c); }
+  .dots { display: flex; gap: 4px; } .dots b { width: 5px; height: 5px; border-radius: 50%; background: #a39d91; box-shadow: inset 0 1px 1px rgba(0,0,0,.35); }
+  .dots b.on { background: var(--c); box-shadow: 0 0 6px var(--c); }
+  .tik { justify-self: center; width: 92px; height: 92px; border-radius: 50%; border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 800; letter-spacing: .2em; color: #fff;
+    background: radial-gradient(circle at 34% 26%, #ffa066, #f2560c 58%, #c13f08); box-shadow: 0 8px 0 #8f2f06, 0 16px 18px rgba(0,0,0,.4), inset 0 2px 2px rgba(255,255,255,.55); transition: transform .06s, box-shadow .06s; }
+  .tik:active, .tik.on { transform: translateY(5px); box-shadow: 0 3px 0 #8f2f06, 0 7px 10px rgba(0,0,0,.4), inset 0 2px 2px rgba(255,255,255,.45); }
+  .foot { font-size: 10px; letter-spacing: .1em; color: #7b766b; text-align: center; text-shadow: 0 1px 0 rgba(255,255,255,.7); }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <i class="screw" style="left:10px;top:10px;--r:25deg"></i><i class="screw" style="right:10px;top:10px;--r:-40deg"></i>
+  <i class="screw" style="left:10px;bottom:10px;--r:70deg"></i><i class="screw" style="right:10px;bottom:10px;--r:10deg"></i>
+  <div class="row" style="margin-top:4px">
+    <div class="brand">duoear<span>DE-1</span></div>
+    <button class="sw on" id="pwr" aria-label="Güç"><span class="lbl">GÜÇ</span><span class="slot"><span class="nub"></span></span><span class="pip"></span></button>
+  </div>
+  <div class="oled"><canvas id="oled" width="664" height="208"></canvas></div>
+  <div class="stage">
+    <div class="groove"></div>
+    <canvas id="ring" width="640" height="640" style="pointer-events:none"></canvas>
+    <div class="dial" id="dial"><div class="bevel"></div><div class="cap"></div><div class="dimple"></div></div>
+  </div>
+  <div class="row" style="padding: 0 4px">
+    <button class="sw" id="mode" aria-label="Mono ya da stereo" style="--c:#28b4ff"><span class="lbl">MONO</span><span class="slot"><span class="nub"></span></span><span class="lbl">STEREO</span></button>
+    <button class="sw" id="lock" aria-label="Ayarı kilitle" style="--c:#2fd27c"><span class="lbl">KİLİT</span><span class="slot"><span class="nub"></span></span><span class="pip"></span></button>
+  </div>
+  <div class="ctl">
+    <div class="mini"><div class="knob" id="kl" style="--c:#1596e6"><i></i></div><div class="dots" id="dl" style="--c:#28b4ff"></div><span class="lbl">SOL SES</span></div>
+    <button class="tik" id="tik">TIK</button>
+    <div class="mini"><div class="knob" id="kr" style="--c:#f2560c"><i></i></div><div class="dots" id="dr" style="--c:#ff7a2a"></div><span class="lbl">SAĞ SES</span></div>
+  </div>
+  <div class="foot">TIK'A BAS · TEKERLEĞİ ÇEVİR · TEK TIK DUYUNCA KİLİTLE</div>
+</div>
+<script src="common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const dial = $('dial'), tik = $('tik');
+const ui = { power: true, locked: false, stereo: false, vl: 120, vr: 100, sweep: 0 };
+const DEG = 0.6;                       // dial degrees per millisecond
+const angleOf = (ms) => ms * DEG;
+
+// A soft mechanical detent every 5 ms of travel.
+let lastDetent = Math.round(model.d / 5);
+function detent() {
+  if (!ac) return;
+  const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+  o.type = 'square'; o.frequency.value = 2200; g.gain.setValueAtTime(0.03, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.015);
+}
+function ensureAudio() { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); }
+
+tik.onclick = toggleSound;
+$('pwr').onclick = () => { ui.power = !ui.power; if (!ui.power && model.on) toggleSound(); sync(); };
+$('mode').onclick = () => { ui.stereo = !ui.stereo; sync(); };
+$('lock').onclick = () => { ensureAudio(); ui.locked = !ui.locked; if (ui.locked) ui.sweep = performance.now(); sync(); };
+
+let last = null, acc = 0;
+const ang = (e) => { const r = dial.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI; };
+dial.onpointerdown = (e) => { if (ui.locked || !ui.power) return; ensureAudio(); last = ang(e); acc = model.d; dial.setPointerCapture(e.pointerId); };
+dial.onpointermove = (e) => { if (last === null) return; let a = ang(e), da = a - last; if (da > 180) da -= 360; if (da < -180) da += 360; last = a; acc += da / DEG; model.set(acc); acc = Math.max(-100, Math.min(500, acc)); };
+dial.onpointerup = () => { last = null; };
+dial.onwheel = (e) => { e.preventDefault(); if (ui.locked || !ui.power) return; ensureAudio(); model.nudge(e.deltaY < 0 ? 1 : -1); };
+
+function miniKnob(el, key) {
+  let s = null;
+  el.onpointerdown = (e) => { s = { y: e.clientY, v: ui[key] }; el.setPointerCapture(e.pointerId); };
+  el.onpointermove = (e) => { if (!s) return; ui[key] = Math.max(0, Math.min(200, Math.round(s.v + (s.y - e.clientY)))); sync(); };
+  el.onpointerup = () => { s = null; };
+  el.onwheel = (e) => { e.preventDefault(); ui[key] = Math.max(0, Math.min(200, ui[key] + (e.deltaY < 0 ? 5 : -5))); sync(); };
+}
+miniKnob($('kl'), 'vl'); miniKnob($('kr'), 'vr');
+for (const id of ['dl', 'dr']) $(id).innerHTML = '<b></b>'.repeat(5);
+
+function sync() {
+  dial.style.transform = `rotate(${angleOf(model.d)}deg)`;
+  dial.classList.toggle('locked', ui.locked);
+  tik.classList.toggle('on', model.on);
+  $('pwr').classList.toggle('on', ui.power); $('mode').classList.toggle('on', ui.stereo); $('lock').classList.toggle('on', ui.locked);
+  $('app').style.filter = ui.power ? 'none' : 'saturate(.6)';
+  for (const [k, v, d] of [['kl', ui.vl, 'dl'], ['kr', ui.vr, 'dr']]) {
+    $(k).style.transform = `rotate(${-135 + v * 1.35}deg)`;
+    [...$(d).children].forEach((b, i) => b.classList.toggle('on', ui.power && v > i * 40));
+  }
+  const dt = Math.round(model.d / 5); if (dt !== lastDetent) { lastDetent = dt; detent(); }
+}
+model.listeners.push(sync); sync();
+
+// ---------- LED ring ----------
+const rg = $('ring').getContext('2d'); rg.scale(2, 2);
+const C = 160, R_LED = 117, N = 90;
+function drawRing(now) {
+  rg.clearRect(0, 0, 320, 320);
+  // Engraved scale on the body: a tick every 25 ms, numerals every 100.
+  rg.textAlign = 'center'; rg.textBaseline = 'middle'; rg.font = '700 9px Segoe UI, sans-serif';
+  for (let ms = -100; ms <= 500; ms += 25) {
+    const a = (angleOf(ms) - 90) * Math.PI / 180, big = ms % 100 === 0;
+    // (numerals only: the LED groove itself is the tick scale)
+    if (ms < 0 || ms > 450) continue;
+    if (big) { rg.fillStyle = '#6f6a60'; rg.fillText(String(ms), C + Math.cos(a) * 145, C + Math.sin(a) * 145); }
+    else { rg.strokeStyle = '#9a9488'; rg.lineWidth = 1.2; rg.beginPath(); rg.moveTo(C + Math.cos(a) * 138, C + Math.sin(a) * 138); rg.lineTo(C + Math.cos(a) * 146, C + Math.sin(a) * 146); rg.stroke(); }
+  }
+  if (!ui.power) return;
+  const d = model.d, end = angleOf(d), ph = phase(0) * 1000;        // ms since the last tick
+  const head = Math.abs(d) < 1 ? end : end * Math.min(1, ph / Math.abs(d)); // travelling light
+  const arrived = ph >= Math.abs(d);
+  const flashL = Math.exp(-ph / 140), flashR = arrived ? Math.exp(-(ph - Math.abs(d)) / 140) : 0;
+  const sweepAge = (now - ui.sweep) / 1000;
+  for (let i = 0; i < N; i++) {
+    const deg = i * 360 / N, a = (deg - 90) * Math.PI / 180, x = C + Math.cos(a) * R_LED, y = C + Math.sin(a) * R_LED;
+    const rel = ((deg + 540) % 360) - 180;                           // -180..180 around the top
+    const inArc = end >= 0 ? (rel >= -1 && rel <= Math.min(end, 179.9)) || (end > 180 && deg <= end && deg >= 0) : (rel <= 1 && rel >= end);
+    const near = (t) => Math.max(0, 1 - Math.abs((((deg - t) % 360) + 540) % 360 - 180) / 9);
+    let col = null, glow = 0, al = 1;
+    if (ui.locked) {
+      const sw = sweepAge < 0.7 ? Math.max(0, 1 - Math.abs(deg / 360 - sweepAge / 0.7) * 6) : 0;
+      if (inArc || sw > 0) { col = '47,210,124'; al = 0.55 + 0.45 * Math.max(sw, flashL * near(0), flashR * near(end)); glow = 10 * al; }
+    } else {
+      if (inArc) { col = '255,122,42'; al = 0.28; glow = 2; }
+      const h = near(head) * (arrived ? flashR : 1);
+      if (h > 0.05) { col = '255,150,70'; al = Math.max(al, h); glow = 14 * h; }
+      const l = near(0) * (0.45 + 0.55 * flashL);
+      if (l > 0.05) { col = '40,180,255'; al = Math.max(0.5, l); glow = 14 * l; }
+    }
+    rg.beginPath(); rg.arc(x, y, col ? 3.4 : 2.2, 0, 7);
+    if (col) { rg.fillStyle = `rgba(${col},${al})`; rg.shadowColor = `rgba(${col},1)`; rg.shadowBlur = glow; }
+    else { rg.fillStyle = 'rgba(255,255,255,.07)'; rg.shadowBlur = 0; }
+    rg.fill(); rg.shadowBlur = 0;
+  }
+}
+
+// ---------- OLED ----------
+const og = $('oled').getContext('2d'); og.scale(2, 2);
+const MONO = "'Cascadia Mono', Consolas, monospace";
+function drawOled() {
+  og.clearRect(0, 0, 332, 104);
+  if (!ui.power) return;
+  const d = model.d, ph = phase(0) * 1000, lock = ui.locked;
+  const main = lock ? '#3ee08a' : '#f4f4f4';
+  og.textBaseline = 'alphabetic'; og.textAlign = 'left';
+  og.fillStyle = main; og.font = `500 54px ${MONO}`; const txt = String(d); og.fillText(txt, 14, 62);
+  const w = og.measureText(txt).width; og.font = `14px ${MONO}`; og.fillStyle = 'rgba(255,255,255,.55)'; og.fillText('ms', 20 + w, 62);
+  og.font = `700 10px ${MONO}`; og.fillStyle = lock ? '#3ee08a' : '#ffb020';
+  og.fillText(lock ? 'KİLİTLİ · KAYITLI' : (d >= 0 ? 'SAĞ KULAK BEKLİYOR' : 'SOL KULAK BEKLİYOR'), 14, 88);
+  // Mini timeline: when each ear is played within one tick.
+  const x0 = 186, x1 = 318, yL = 30, yR = 58, sc = (x1 - x0) / 520, zero = x0 + 10;
+  og.strokeStyle = 'rgba(255,255,255,.14)'; og.lineWidth = 1;
+  for (const y of [yL, yR]) { og.beginPath(); og.moveTo(x0, y + .5); og.lineTo(x1, y + .5); og.stroke(); }
+  og.font = `700 9px ${MONO}`; og.fillStyle = '#28b4ff'; og.fillText('SOL', x0, yL - 8); og.fillStyle = '#ff7a2a'; og.fillText('SAĞ', x0, yR - 8);
+  const lx = zero + Math.max(0, -d) * sc, rx = zero + Math.max(0, d) * sc;
+  const fl = Math.exp(-Math.max(0, ph - Math.max(0, -d)) / 160) * (ph >= Math.max(0, -d)), fr = Math.exp(-Math.max(0, ph - Math.max(0, d)) / 160) * (ph >= Math.max(0, d));
+  const bar = (x, y, c, f) => { og.fillStyle = c; og.shadowColor = c; og.shadowBlur = 10 * f; og.fillRect(x - 1.5, y - 9 - 4 * f, 3, 18 + 8 * f); og.shadowBlur = 0; };
+  bar(lx, yL, lock ? '#3ee08a' : '#28b4ff', fl); bar(rx, yR, lock ? '#3ee08a' : '#ff7a2a', fr);
+  og.strokeStyle = 'rgba(255,255,255,.4)'; og.setLineDash([2, 3]); og.beginPath(); og.moveTo(Math.min(lx, rx), 76.5); og.lineTo(Math.max(lx, rx), 76.5); og.stroke(); og.setLineDash([]);
+  og.fillStyle = 'rgba(255,255,255,.6)'; og.font = `9px ${MONO}`; og.textAlign = 'right'; og.fillText(Math.abs(d) + ' ms bekleme', x1, 91);
+  // playhead
+  og.fillStyle = 'rgba(255,255,255,.25)'; og.fillRect(zero + Math.min(520, ph) * sc * 0.999, 18, 1, 50);
+}
+function frame(now) { drawRing(now); drawOled(); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
