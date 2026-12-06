@@ -8,7 +8,7 @@
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { background: radial-gradient(circle at 50% 22%, #1d1d21 0%, #060607 68%); display: grid; place-items: center; font-family: 'Cascadia Mono', 'Cascadia Code', Consolas, monospace; }
-  .app { position: relative; width: 380px; height: 700px; border-radius: 28px; padding: 22px 24px 20px; user-select: none; color: #8d8d95;
+  .app { position: relative; width: 380px; height: 680px; border-radius: 28px; padding: 22px 24px 20px; user-select: none; color: #8d8d95;
     background: linear-gradient(170deg, #202023 0%, #151517 45%, #0d0d0f 100%);
     box-shadow: 0 70px 140px rgba(0,0,0,.85), 0 0 0 1px #000, inset 0 1px 0 rgba(255,255,255,.14), inset 0 -2px 3px rgba(0,0,0,.6), inset 1px 0 0 rgba(255,255,255,.05);
     display: flex; flex-direction: column; align-items: center; gap: 16px; }
@@ -45,6 +45,17 @@
   .key::before { content: ''; position: absolute; left: 50%; top: 9px; width: 16px; height: 3px; margin-left: -8px; border-radius: 2px; background: #0a0a0b; transition: .15s; }
   .key:active, .key.down { transform: translateY(4px); box-shadow: 0 1px 0 #070708, 0 3px 6px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.10); }
   .key.act { color: #fff; } .key.act::before { background: var(--c, #ff6a1a); box-shadow: 0 0 9px var(--c, #ff6a1a); }
+  .pad { width: 100%; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
+  .k { display: flex; flex-direction: column; align-items: center; gap: 7px; font-size: 7.5px; font-weight: 700; letter-spacing: .14em; color: #62626a; }
+  .k .pip { width: 4px; height: 4px; border-radius: 50%; background: #1f1f22; transition: .15s; }
+  .rk { width: 48px; height: 48px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; color: #34343a;
+    background: radial-gradient(circle at 50% 30%, #f1f1f4 0%, #cfcfd4 55%, #a9a9af 100%);
+    box-shadow: 0 5px 0 #050506, 0 9px 12px rgba(0,0,0,.7), inset 0 1.5px 0 #fff, inset 0 -5px 7px rgba(0,0,0,.22); transition: transform .07s, box-shadow .07s, color .15s; }
+  .rk svg { pointer-events: none; }
+  .rk:active, .rk.down { transform: translateY(4px); box-shadow: 0 1px 0 #050506, 0 3px 6px rgba(0,0,0,.7), inset 0 1.5px 0 #fff, inset 0 -3px 5px rgba(0,0,0,.25); }
+  .rk.act { color: #101012; }
+  .k:has(.rk.act) .pip, .k:has(.rk.down) .pip { background: var(--pc, #fff); box-shadow: 0 0 8px var(--pc, #fff); }
+  .k:has(.rk.act), .k:has(.rk.down) { color: #c9c9cf; }
   .wide { width: 100%; display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; }
   .key.tik { height: 54px; color: #1a0a02; background: linear-gradient(#ff8a3d, #ee5a10); box-shadow: 0 5px 0 #7c2c05, 0 10px 14px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.45); font-size: 12px; padding-top: 0; }
   .key.tik::before { display: none; }
@@ -61,13 +72,14 @@
     <canvas id="ring" width="600" height="600"></canvas>
     <div class="dial" id="dial"><div class="bevel"></div><div class="cap"></div><div class="mark"></div></div>
   </div>
-  <div class="keys" id="keys">
-    <button class="key act" data-m="gec">GECİKME</button>
-    <button class="key" data-m="sol" style="--c:#28b4ff">SOL</button>
-    <button class="key" data-m="sag">SAĞ</button>
-    <button class="key" data-m="mod" style="--c:#e8e8ee">KANAL</button>
+  <div class="pad" id="keys">
+    <div class="k" style="--pc:#3bd16f"><i class="pip"></i><button class="rk" data-m="gec" style="--c:#3bd16f" aria-label="Gecikme"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14M18 5v14M9 12h6M13 9l3 3-3 3"/></svg></button><span>GECİKME</span></div>
+    <div class="k" style="--pc:#2d8cff"><i class="pip"></i><button class="rk" data-m="sol" style="--c:#2d8cff" aria-label="Sol kulak sesi"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5a7 7 0 1 0 0 14"/><circle cx="14" cy="12" r="1.7" fill="currentColor" stroke="none"/></svg></button><span>SOL</span></div>
+    <div class="k" style="--pc:#ff7a2a"><i class="pip"></i><button class="rk" data-m="sag" style="--c:#ff7a2a" aria-label="Sağ kulak sesi"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5a7 7 0 1 1 0 14"/><circle cx="10" cy="12" r="1.7" fill="currentColor" stroke="none"/></svg></button><span>SAĞ</span></div>
+    <div class="k" style="--pc:#ececf0"><i class="pip"></i><button class="rk" data-m="mod" style="--c:#ececf0" aria-label="Kanal"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.5" cy="12" r="5.5"/><circle cx="14.5" cy="12" r="5.5"/></svg></button><span>KANAL</span></div>
+    <div class="k" style="--pc:#ff7a2a"><i class="pip"></i><button class="rk" id="tik" style="--c:#ff7a2a" aria-label="Test tıkı"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M7.5 7a7 7 0 0 0 0 10M16.5 7a7 7 0 0 1 0 10"/></svg></button><span>TIK</span></div>
+    <div class="k" style="--pc:#ececf0"><i class="pip"></i><button class="rk" id="lock" style="--c:#ececf0" aria-label="Ayarı kilitle"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="11" width="12" height="8" rx="1.6"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/></svg></button><span>KİLİT</span></div>
   </div>
-  <div class="wide"><button class="key tik" id="tik">TEST TIKI</button><button class="key lock" id="lock">KİLİT</button></div>
 </div>
 <script src="common.js"></script>
 <script>
@@ -91,7 +103,7 @@ function detent(f = 2200, vol = 0.03) {
 tik.onclick = () => { initBus(); toggleSound(); };
 $('pwr').onclick = () => { ui.power = !ui.power; if (!ui.power && model.on) toggleSound(); sync(); };
 $('lock').onclick = () => { ensureAudio(); ui.locked = !ui.locked; if (ui.locked) { ui.sweep = performance.now(); ui.mode = 'gec'; ui.modeAt = performance.now(); } detent(900, 0.05); sync(true); };
-$('keys').onclick = (e) => { const m = e.target.dataset.m; if (!m || m === ui.mode) return; ensureAudio(); detent(1400, 0.04); ui.mode = m; ui.modeAt = performance.now(); sync(true); };
+$('keys').onclick = (e) => { const el = e.target.closest('[data-m]'); const m = el && el.dataset.m; if (!m || m === ui.mode) return; ensureAudio(); detent(1400, 0.04); ui.mode = m; ui.modeAt = performance.now(); sync(true); };
 
 let last = null;
 const ang = (e) => { const r = dial.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI; };
@@ -106,7 +118,7 @@ function sync(animate) {
   dial.style.transform = `rotate(${MODES[ui.mode].angle()}deg)`;
   tik.classList.toggle('down', model.on); $('lock').classList.toggle('act', ui.locked); $('lock').classList.toggle('down', ui.locked);
   $('pwr').classList.toggle('on', ui.power);
-  [...$('keys').children].forEach((k) => k.classList.toggle('act', ui.power && k.dataset.m === ui.mode));
+  document.querySelectorAll('[data-m]').forEach((k) => k.classList.toggle('act', ui.power && k.dataset.m === ui.mode));
   const det = Math.round((ui.mode === 'gec' ? model.d : ui.mode === 'sol' ? ui.vl : ui.vr) / 5);
   if (det !== lastDet) { lastDet = det; if (!animate) detent(); }
 }
@@ -190,15 +202,15 @@ function drawRing(now) {
       const inArc = pos >= -3 && pos <= ad + 3;
       if (inArc) {
         const e = env(Math.max(0, pos)), isHead = pos <= 6, isTail = pos >= ad - 6;
-        col = ui.locked ? '47,210,124' : isHead ? '40,180,255' : '255,122,42';
+        col = ui.locked ? '236,236,240' : isHead ? '45,140,255' : isTail ? '255,122,42' : '59,209,111';
         al = (isHead || isTail ? 0.34 : 0.13) + (isHead || isTail ? 0.66 : 0.8) * e; glow = 2 + 16 * e * (isHead || isTail ? 1 : 0.7);
       }
-      if (ui.locked && sweepAge < 1) { const sw = Math.max(0, 1 - Math.abs((deg + 180) / 360 - sweepAge) * 7); if (sw > al) { col = '47,210,124'; al = sw; glow = 14 * sw; } }
+      if (ui.locked && sweepAge < 1) { const sw = Math.max(0, 1 - Math.abs((deg + 180) / 360 - sweepAge) * 7); if (sw > al) { col = '236,236,240'; al = sw; glow = 14 * sw; } }
     } else if (m === 'mod') {
-      if (Math.abs(deg) < 100) { const left = deg < 0, e = env(left ? 0 : ad) * (left ? lv : rv); col = ui.stereo ? (left ? '40,180,255' : '255,122,42') : '232,232,238'; al = 0.16 + 0.84 * e; glow = 3 + 12 * e; }
+      if (Math.abs(deg) < 100) { const left = deg < 0, e = env(left ? 0 : ad) * (left ? lv : rv); col = ui.stereo ? (left ? '45,140,255' : '255,122,42') : '232,232,238'; al = 0.16 + 0.84 * e; glow = 3 + 12 * e; }
     } else {
       const v = m === 'sol' ? ui.vl : ui.vr, end = -135 + v * 1.35;
-      if (deg >= -135.5 && deg <= end + 0.5) { const e = env(m === 'sol' ? 0 : ad) * Math.min(1, v / 130), frac = (deg + 135) / 270; col = m === 'sol' ? '40,180,255' : '255,122,42'; const lit = e * 1.15 > frac * (270 / Math.max(1, end + 135)) * 0.9; al = lit ? 0.95 : 0.2; glow = lit ? 12 : 1; }
+      if (deg >= -135.5 && deg <= end + 0.5) { const e = env(m === 'sol' ? 0 : ad) * Math.min(1, v / 130), frac = (deg + 135) / 270; col = m === 'sol' ? '45,140,255' : '255,122,42'; const lit = e * 1.15 > frac * (270 / Math.max(1, end + 135)) * 0.9; al = lit ? 0.95 : 0.2; glow = lit ? 12 : 1; }
     }
     al *= fade;
     rg.beginPath(); rg.arc(x, y, col ? 3.1 : 2, 0, 7);
@@ -210,49 +222,77 @@ function drawRing(now) {
   document.querySelector('.mark').style.boxShadow = `0 0 ${6 + 18 * e}px rgba(255,106,26,${0.5 + 0.5 * e})`;
 }
 
-// ---------- OLED: one full screen per mode ----------
+// ---------- Display: thin line art, four colour-coded parameters ----------
 const og = $('oled').getContext('2d'); og.scale(2, 2);
-const F = (px, w = 500) => `${w} ${px}px 'Cascadia Mono', Consolas, monospace`;
-function lane(x0, x1, y, h, col, shift, gain) {           // scrolling level history, newest on the right
-  const span = 620, n = 100, bw = (x1 - x0) / n;
-  og.fillStyle = col;
-  for (let i = 0; i < n; i++) { const ago = (1 - i / (n - 1)) * span, v = env(ago + shift) * gain, bh = Math.max(1, v * h); og.globalAlpha = lastAlpha * (0.35 + 0.65 * Math.min(1, v * 1.4)); og.fillRect(x0 + i * bw, y - bh / 2, bw - 1, bh); }
-  og.globalAlpha = lastAlpha;
+const MONOF = (px, w = 700) => `${w} ${px}px 'Cascadia Mono', Consolas, monospace`;
+const THIN = (px) => `200 ${px}px 'Segoe UI Variable Display', 'Segoe UI Light', 'Segoe UI', sans-serif`;
+const COL = { gec: '#3bd16f', sol: '#2d8cff', sag: '#ff7a2a', mod: '#ececf0' };
+let kAlpha = 1, sepAnim = 0;
+// Outline of the level history: newest on the right, `shift` ms back in time.
+function trace(x0, x1, y, h, col, shift, gain) {
+  const span = 620, n = 90;
+  og.strokeStyle = col; og.lineWidth = 1.4; og.lineJoin = 'round'; og.beginPath();
+  for (let i = 0; i < n; i++) { const v = Math.min(1, env((1 - i / (n - 1)) * span + shift) * gain); og[i ? 'lineTo' : 'moveTo'](x0 + (x1 - x0) * i / (n - 1), y - 0.6 - v * h); }
+  for (let i = n - 1; i >= 0; i--) { const v = Math.min(1, env((1 - i / (n - 1)) * span + shift) * gain); og.lineTo(x0 + (x1 - x0) * i / (n - 1), y + 0.6 + v * h); }
+  og.closePath(); og.stroke();
 }
-let lastAlpha = 1;
 function drawOled(now) {
   og.clearRect(0, 0, 332, 150);
   if (!ui.power) return;
-  const m = ui.mode, d = model.d, ad = Math.abs(d), k = Math.min(1, (now - ui.modeAt) / 220), slide = (1 - k) * (1 - k) * 14;
+  const m = ui.mode, d = model.d, ad = Math.abs(d), k = Math.min(1, (now - ui.modeAt) / 220);
   const lv = Math.min(1.3, ui.vl / 100), rv = Math.min(1.3, ui.vr / 100);
-  og.save(); og.globalAlpha = lastAlpha = k; og.translate(0, slide);
-  og.textAlign = 'left'; og.textBaseline = 'alphabetic';
-  const head = (t, c) => { og.font = F(10, 700); og.fillStyle = c; og.fillText(t, 16, 24); };
-  const right = (t) => { og.font = F(9, 700); og.textAlign = 'right'; og.fillStyle = 'rgba(255,255,255,.55)'; og.fillText(t, 316, 24); og.textAlign = 'left'; };
-  const big = (t, unit, c, y = 80, px = 58) => { og.font = F(px, 400); og.fillStyle = c; og.fillText(t, 12, y); const w = og.measureText(t).width; og.font = F(14); og.fillStyle = 'rgba(255,255,255,.5)'; og.fillText(unit, 20 + w, y); };
+  og.textBaseline = 'alphabetic';
+  // Top strip: the four parameters, always visible, each in its own colour.
+  const items = [['gec', 'GECİKME', String(d)], ['sol', 'SOL', String(ui.vl)], ['sag', 'SAĞ', String(ui.vr)], ['mod', 'KANAL', ui.stereo ? 'ST' : 'MO']];
+  items.forEach(([key, lab, val], i) => {
+    const x = 16 + i * 78, on = key === m;
+    og.globalAlpha = on ? 1 : 0.5; og.textAlign = 'left';
+    og.font = MONOF(7); og.fillStyle = COL[key]; og.fillText(lab, x, 17);
+    og.font = MONOF(12, 500); og.fillText(val, x, 32);
+    if (on) { og.fillRect(x, 37, 30, 1.5); }
+  });
+  og.globalAlpha = 1; og.fillStyle = 'rgba(255,255,255,.12)'; og.fillRect(16, 44, 300, 0.75);
+  og.save(); og.globalAlpha = kAlpha = k; og.translate(0, (1 - k) * (1 - k) * 12);
+  const c = COL[m];
+  const big = (t, unit, col) => { og.textAlign = 'left'; og.font = THIN(60); og.fillStyle = col; og.fillText(t, 12, 100); const w = og.measureText(t).width; og.font = MONOF(11, 500); og.fillStyle = col; og.globalAlpha = k * 0.7; og.fillText(unit, 20 + w, 100); og.globalAlpha = k; };
+  const note = (t, col = 'rgba(255,255,255,.55)') => { og.font = MONOF(7.5); og.textAlign = 'right'; og.fillStyle = col; og.fillText(t, 316, 60); };
   if (m === 'gec') {
     const lock = ui.locked;
-    head(lock ? 'GECİKME · KİLİTLİ' : 'GECİKME', lock ? '#3ee08a' : '#ff8a3d'); right(d >= 0 ? 'SAĞ KULAK BEKLİYOR' : 'SOL KULAK BEKLİYOR');
-    big(String(d), 'ms', lock ? '#3ee08a' : '#f4f4f6');
-    og.font = F(8, 700); og.fillStyle = '#28b4ff'; og.fillText('SOL', 16, 104); og.fillStyle = '#ff7a2a'; og.fillText('SAĞ', 16, 130);
-    // Same signal twice: the waiting ear is the same shape, shifted by the delay.
-    lane(44, 316, 101, 20, lock ? '#3ee08a' : '#28b4ff', d < 0 ? ad : 0, lv);
-    lane(44, 316, 127, 20, lock ? '#3ee08a' : '#ff7a2a', d > 0 ? ad : 0, rv);
-    const xs = 316 - (ad / 620) * 272; og.strokeStyle = 'rgba(255,255,255,.45)'; og.setLineDash([2, 3]); og.lineWidth = 1;
-    og.beginPath(); og.moveTo(xs + .5, 88); og.lineTo(xs + .5, 140); og.stroke(); og.setLineDash([]);
+    big(String(d), 'ms', lock ? COL.mod : c); note(lock ? 'KİLİTLİ' : (d >= 0 ? 'SAĞ KULAK BEKLİYOR' : 'SOL KULAK BEKLİYOR'), lock ? COL.mod : undefined);
+    // Right half: the same signal twice, the waiting ear shifted by the delay.
+    const x0 = 176, x1 = 316;
+    trace(x0, x1, 82, 9, COL.sol, d < 0 ? ad : 0, lv); trace(x0, x1, 108, 9, COL.sag, d > 0 ? ad : 0, rv);
+    const xs = x1 - (ad / 620) * (x1 - x0);
+    og.strokeStyle = lock ? COL.mod : c; og.lineWidth = 1.2; og.beginPath();
+    og.moveTo(xs, 126); og.lineTo(x1, 126); og.moveTo(xs, 122); og.lineTo(xs, 130); og.moveTo(x1, 122); og.lineTo(x1, 130); og.stroke();
+    og.setLineDash([2, 3]); og.strokeStyle = 'rgba(255,255,255,.35)'; og.beginPath(); og.moveTo(xs, 70); og.lineTo(xs, 120); og.stroke(); og.setLineDash([]);
+    og.font = MONOF(7.5); og.textAlign = 'right'; og.fillStyle = lock ? COL.mod : c; og.fillText(ad + ' ms', x1, 142);
+    og.textAlign = 'left'; og.fillStyle = COL.sol; og.fillText('L', x0 - 12, 85); og.fillStyle = COL.sag; og.fillText('R', x0 - 12, 111);
   } else if (m === 'sol' || m === 'sag') {
-    const L = m === 'sol', v = L ? ui.vl : ui.vr, c = L ? '#28b4ff' : '#ff7a2a';
-    head(L ? 'SOL KULAK · SES' : 'SAĞ KULAK · SES', c); right(L ? 'PHONAK · BLUETOOTH' : 'EARPODS · KABLOLU'); big(String(v), '%', '#f4f4f6');
-    lane(16, 316, 116, 40, c, L ? 0 : ad, v / 100);
+    const L = m === 'sol', v = L ? ui.vl : ui.vr, e = env(L ? 0 : ad) * Math.min(1.2, v / 100);
+    big(String(v), '%', c); note(L ? 'PHONAK · BLUETOOTH' : 'EARPODS · KABLOLU');
+    // A small source with sound arcs: how many arcs = volume, how far they reach = live level.
+    const cx = L ? 300 : 196, cy = 104, dir = L ? Math.PI : 0, n = 8, lit = Math.round((v / 200) * n);
+    og.lineWidth = 1.5; og.lineCap = 'round';
+    og.strokeStyle = c; og.beginPath(); og.arc(cx, cy, 4, 0, 7); og.stroke();
+    for (let i = 0; i < n; i++) {
+      const r = 11 + i * 11.5 + (i < lit ? e * 4 : 0);
+      og.globalAlpha = k * (i < lit ? Math.max(0.25, Math.min(1, e * 1.6 - i * 0.07 + 0.25)) : 0.12);
+      og.strokeStyle = i < lit ? c : '#ffffff'; og.beginPath(); og.arc(cx, cy, r, dir - 0.62, dir + 0.62); og.stroke();
+    }
+    og.globalAlpha = k;
   } else {
-    head('KANAL', '#e8e8ee'); big(ui.stereo ? 'STEREO' : 'MONO', '', '#f4f4f6', 74, 44);
-    og.font = F(8, 700); og.fillStyle = '#28b4ff'; og.fillText('SOL', 16, 104); og.fillStyle = '#ff7a2a'; og.fillText('SAĞ', 16, 130);
-    lane(44, 316, 101, 20, ui.stereo ? '#28b4ff' : '#e8e8ee', 0, lv); lane(44, 316, 127, 20, ui.stereo ? '#ff7a2a' : '#e8e8ee', ad, rv);
-    right(ui.stereo ? 'SOL KANAL SOLA · SAĞ KANAL SAĞA' : 'TÜM SES İKİ KULAĞA');
+    sepAnim += ((ui.stereo ? 1 : 0) - sepAnim) * 0.18;
+    big(ui.stereo ? 'stereo' : 'mono', '', c); note(ui.stereo ? 'SOL KANAL SOLA · SAĞ KANAL SAĞA' : 'TÜM SES İKİ KULAĞA');
+    const cx = 262, cy = 112, off = 6 + sepAnim * 22, eL = env(0) * lv, eR = env(ad) * rv;
+    og.lineWidth = 1.6;
+    og.strokeStyle = COL.sol; og.beginPath(); og.arc(cx - off, cy, 20 + eL * 6, 0, 7); og.stroke();
+    og.strokeStyle = COL.sag; og.beginPath(); og.arc(cx + off, cy, 20 + eR * 6, 0, 7); og.stroke();
+    og.font = MONOF(8); og.textAlign = 'center'; og.fillStyle = COL.sol; og.fillText('L', cx - off, cy + 3); og.fillStyle = COL.sag; og.fillText('R', cx + off, cy + 3);
   }
-  if (source === 'yok' && !model.on) { og.font = F(9, 700); og.textAlign = 'center'; og.fillStyle = 'rgba(255,255,255,.4)'; og.fillText('SES YOK · KAYNAK SEÇ YA DA TEST TIKI', 180, m === 'sol' || m === 'sag' ? 120 : 117); }
-  if (now - toast.t < 2600 && toast.s) { og.fillStyle = '#000'; og.fillRect(0, 0, 332, 150); og.font = F(12, 700); og.textAlign = 'center'; og.fillStyle = '#ffb020'; og.fillText(toast.s, 166, 70); og.font = F(9); og.fillStyle = 'rgba(255,255,255,.6)'; og.fillText('EKRAN PAYLAŞIMINDA "SİSTEM SESİ" SEÇİLMELİ', 166, 92); }
+  if (source === 'yok' && !model.on) { og.font = MONOF(7.5); og.textAlign = 'left'; og.fillStyle = 'rgba(255,255,255,.4)'; og.fillText('SES YOK · KAYNAK SEÇ YA DA TIK', 16, 142); }
   og.restore();
+  if (now - toast.t < 2600 && toast.s) { og.fillStyle = '#000'; og.fillRect(0, 0, 332, 150); og.font = MONOF(12); og.textAlign = 'center'; og.fillStyle = '#ff7a2a'; og.fillText(toast.s, 166, 70); og.font = MONOF(8, 500); og.fillStyle = 'rgba(255,255,255,.6)'; og.fillText('EKRAN PAYLAŞIMINDA "SİSTEM SESİ" SEÇİLMELİ', 166, 92); }
 }
 function frame(now) { NOW = now; sample(now); drawRing(now); drawOled(now); requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
