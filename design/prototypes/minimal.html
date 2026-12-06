@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>DuoEar · Minimal</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: #000; display: grid; place-items: center; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; color: #EDEDEF; }
+  .app { width: 380px; height: 620px; border-radius: 14px; background: #0C0C0E; border: 1px solid #232326; box-shadow: 0 30px 90px rgba(0,0,0,.8); display: flex; flex-direction: column; overflow: hidden; user-select: none; font-size: 13px; }
+  .hd { height: 52px; padding: 0 16px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #1C1C1F; }
+  .hd b { font-weight: 600; font-size: 14px; flex: 1; }
+  .chip { height: 24px; padding: 0 10px; border-radius: 12px; display: flex; align-items: center; gap: 7px; font-size: 12px; border: 1px solid #2A2A2E; color: #A1A1AA; transition: .25s; }
+  .chip i { width: 6px; height: 6px; border-radius: 50%; background: #F5A524; transition: .25s; }
+  .chip.ok { color: #3DD68C; border-color: #1E4A36; background: #0E1F18; } .chip.ok i { background: #3DD68C; }
+  .scope { position: relative; height: 150px; border-bottom: 1px solid #1C1C1F; cursor: ew-resize; touch-action: none; }
+  .scope canvas { width: 100%; height: 100%; display: block; }
+  .read { padding: 18px 16px 16px; display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 1px solid #1C1C1F; }
+  .num { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 56px; line-height: .9; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+  .num small { font-size: 15px; color: #71717A; margin-left: 6px; letter-spacing: 0; }
+  .delta { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; color: #F5A524; margin-bottom: 10px; display: block; transition: color .25s; }
+  .delta.ok { color: #3DD68C; }
+  .keys { display: flex; gap: 6px; align-items: center; color: #71717A; font-size: 12px; }
+  kbd { min-width: 24px; height: 24px; padding: 0 6px; border-radius: 6px; border: 1px solid #2A2A2E; border-bottom-width: 2px; background: #141417; color: #D4D4D8; font: 12px 'Cascadia Mono', Consolas, monospace; display: inline-grid; place-items: center; }
+  .rowi { height: 52px; padding: 0 16px; display: grid; grid-template-columns: 18px 1fr 64px 40px; align-items: center; gap: 12px; border-bottom: 1px solid #1C1C1F; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .name { display: flex; flex-direction: column; line-height: 1.25; } .name span { color: #71717A; font-size: 12px; }
+  .meter { height: 4px; border-radius: 2px; background: #1C1C1F; overflow: hidden; } .meter i { display: block; height: 100%; width: 30%; border-radius: 2px; }
+  .pct { text-align: right; color: #A1A1AA; font: 12px 'Cascadia Mono', Consolas, monospace; }
+  .opt { height: 48px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #1C1C1F; color: #D4D4D8; }
+  .seg { display: flex; padding: 2px; border-radius: 8px; background: #141417; border: 1px solid #232326; }
+  .seg button { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: #A1A1AA; font: inherit; cursor: pointer; }
+  .seg button.a { background: #26262A; color: #fff; }
+  .ft { margin-top: auto; height: 46px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; color: #71717A; font-size: 12px; background: #0A0A0B; border-top: 1px solid #1C1C1F; }
+  .ft button { height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid #2A2A2E; background: #141417; color: #EDEDEF; font: inherit; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+  .ft button.on { border-color: #1E4A36; color: #3DD68C; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hd">
+    <svg width="22" height="16" viewBox="0 0 22 16" aria-hidden="true"><circle cx="7" cy="8" r="6" fill="none" stroke="#5EC8FF" stroke-width="1.6"/><circle cx="15" cy="8" r="6" fill="none" stroke="#FF9D5C" stroke-width="1.6"/></svg>
+    <b>DuoEar</b><span class="chip" id="chip"><i></i><span id="chipt"></span></span>
+  </div>
+  <div class="scope" id="scope"><canvas id="c" width="760" height="300"></canvas></div>
+  <div class="read">
+    <div><span class="delta" id="delta"></span><div class="num"><span id="num">96</span><small>ms</small></div></div>
+    <div class="keys"><kbd>←</kbd><kbd>→</kbd><span>1 ms</span><kbd>⇧</kbd><span>5 ms</span></div>
+  </div>
+  <div class="rowi"><i class="dot" style="background:#5EC8FF"></i><div class="name">Sol kulak<span>Phonak · Bluetooth</span></div><div class="meter"><i id="ml" style="background:#5EC8FF"></i></div><div class="pct">120%</div></div>
+  <div class="rowi"><i class="dot" style="background:#FF9D5C"></i><div class="name">Sağ kulak<span>EarPods · kablolu</span></div><div class="meter"><i id="mr" style="background:#FF9D5C"></i></div><div class="pct">100%</div></div>
+  <div class="opt"><span>Kanal</span><div class="seg" id="seg"><button class="a">Mono</button><button>Stereo</button></div></div>
+  <div class="opt"><span>Windows çıkışını yönet</span><span style="color:#3DD68C">Açık</span></div>
+  <div class="opt"><span>Windows ile başlat</span><span style="color:#71717A">Kapalı</span></div>
+  <div class="opt" style="border-bottom:0"><span>Aç / kapat</span><span class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>⇧</kbd><kbd>D</kbd></span></div>
+  <div class="ft"><span>Sürükle ya da ok tuşları</span><button id="tik"><kbd style="height:18px;min-width:18px;border-bottom-width:1px">T</kbd>Test tıkı</button></div>
+</div>
+<script src="common.js"></script>
+<script>
+const sc = document.getElementById('scope'), cv = document.getElementById('c'), g = cv.getContext('2d'); g.scale(2, 2);
+const W = 380, H = 150, SCALE = 1.0; // px per ms
+const tik = document.getElementById('tik'); tik.onclick = toggleSound;
+let drag = null;
+sc.onpointerdown = (e) => { drag = { x: e.clientX, d: model.d }; sc.setPointerCapture(e.pointerId); };
+sc.onpointermove = (e) => { if (drag) model.set(drag.d + (e.clientX - drag.x) / SCALE); };
+sc.onpointerup = () => { drag = null; };
+sc.onwheel = (e) => { e.preventDefault(); model.nudge(e.deltaY < 0 ? 1 : -1); };
+document.getElementById('seg').onclick = (e) => { if (e.target.tagName === 'BUTTON') [...e.currentTarget.children].forEach((b) => b.classList.toggle('a', b === e.target)); };
+function sync() {
+  document.getElementById('num').textContent = model.d;
+  const ok = model.ok, e = model.err;
+  document.getElementById('chip').className = 'chip' + (ok ? ' ok' : '');
+  document.getElementById('chipt').textContent = ok ? 'Eşit' : 'Ayar gerek';
+  const dl = document.getElementById('delta'); dl.className = 'delta' + (ok ? ' ok' : '');
+  dl.textContent = ok ? 'Δ 0 ms · eşit' : `Δ ${e > 0 ? '+' : '−'}${Math.abs(e)} ms · sağ ${e < 0 ? 'erken' : 'geç'}`;
+  tik.classList.toggle('on', model.on);
+}
+model.listeners.push(sync); sync();
+let shown = model.err;
+function frame() {
+  shown += (model.err - shown) * 0.25;
+  g.clearRect(0, 0, W, H);
+  const cx = W / 2, yL = 50, yR = 100;
+  // Hairline grid every 25 ms, labels every 50.
+  g.font = '10px Cascadia Mono, Consolas, monospace'; g.textAlign = 'center';
+  for (let ms = -175; ms <= 175; ms += 25) {
+    const x = cx + ms * SCALE; g.strokeStyle = ms === 0 ? '#2E2E33' : '#17171A'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x + .5, 16); g.lineTo(x + .5, H - 22); g.stroke();
+    if (ms % 50 === 0) { g.fillStyle = '#52525B'; g.fillText((ms > 0 ? '+' : '') + ms, x, H - 8); }
+  }
+  g.textAlign = 'left'; g.fillStyle = '#5EC8FF'; g.fillText('SOL', 12, yL + 3); g.fillStyle = '#FF9D5C'; g.fillText('SAĞ', 12, yR + 3);
+  const pl = pulse(0, 3.5), pr = pulse(model.err, 3.5), ok = model.ok;
+  const blip = (x, y, col, p) => {
+    g.shadowColor = col; g.shadowBlur = 6 + 18 * p; g.strokeStyle = col; g.lineWidth = 2.5; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(x, y - 14 - 8 * p); g.lineTo(x, y + 14 + 8 * p); g.stroke(); g.shadowBlur = 0;
+  };
+  const rx = cx + Math.max(-170, Math.min(170, shown * SCALE));
+  if (ok) { g.strokeStyle = 'rgba(61,214,140,.35)'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx, yL); g.lineTo(cx, yR); g.stroke(); }
+  else { g.strokeStyle = '#3F3F46'; g.setLineDash([3, 3]); g.lineWidth = 1; g.beginPath(); g.moveTo(cx, yR); g.lineTo(rx, yR); g.stroke(); g.setLineDash([]); }
+  blip(cx, yL, ok ? '#3DD68C' : '#5EC8FF', pl);
+  blip(rx, yR, ok ? '#3DD68C' : '#FF9D5C', pr);
+  document.getElementById('ml').style.width = (18 + 70 * pl) + '%';
+  document.getElementById('mr').style.width = (18 + 60 * pr) + '%';
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
