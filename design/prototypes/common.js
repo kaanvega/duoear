@@ -28,7 +28,7 @@ function click(t, pan) {
   g.gain.exponentialRampToValueAtTime(0.5, t + 0.002);
   g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
   p.pan.value = pan;
-  o.connect(g).connect(p).connect(ac.destination);
+  o.connect(g).connect(p).connect(window.fxBus || ac.destination);
   o.start(t); o.stop(t + 0.06);
 }
 function pump() {

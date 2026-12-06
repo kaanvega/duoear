@@ -19,6 +19,7 @@
   .brand span { font-size: 9px; letter-spacing: .22em; color: #5d5d64; margin-left: 10px; }
   .pwr { display: flex; align-items: center; gap: 8px; font-size: 9px; letter-spacing: .22em; background: none; border: 0; color: #5d5d64; font-family: inherit; cursor: pointer; padding: 6px 0; }
   .pwr i { width: 7px; height: 7px; border-radius: 50%; background: #2a2a2d; transition: .2s; }
+  #src.on { color: #ff8a3d; }
   .pwr.on i { background: #ff6a1a; box-shadow: 0 0 10px 2px rgba(255,106,26,.7); }
   .oled { position: relative; width: 100%; height: 150px; border-radius: 10px; background: #000; overflow: hidden;
     box-shadow: inset 0 0 0 1px #000, inset 0 4px 12px #000, 0 1px 0 rgba(255,255,255,.10), 0 -1px 0 rgba(0,0,0,.8); }
@@ -53,7 +54,7 @@
 </head>
 <body>
 <div class="app" id="app">
-  <div class="row"><div class="brand">duoear<span>DE-1</span></div><button class="pwr on" id="pwr">GÜÇ<i></i></button></div>
+  <div class="row"><div class="brand">duoear<span>DE-1</span></div><div style="display:flex;gap:14px"><button class="pwr" id="src">KAYNAK: YOK</button><button class="pwr on" id="pwr">GÜÇ<i></i></button></div></div>
   <div class="oled"><canvas id="oled" width="664" height="300"></canvas></div>
   <div class="stage">
     <div class="groove"></div>
@@ -87,7 +88,7 @@ function detent(f = 2200, vol = 0.03) {
   o.type = 'square'; o.frequency.value = f; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);
   o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.015);
 }
-tik.onclick = () => { toggleSound(); };
+tik.onclick = () => { initBus(); toggleSound(); };
 $('pwr').onclick = () => { ui.power = !ui.power; if (!ui.power && model.on) toggleSound(); sync(); };
 $('lock').onclick = () => { ensureAudio(); ui.locked = !ui.locked; if (ui.locked) { ui.sweep = performance.now(); ui.mode = 'gec'; ui.modeAt = performance.now(); } detent(900, 0.05); sync(true); };
 $('keys').onclick = (e) => { const m = e.target.dataset.m; if (!m || m === ui.mode) return; ensureAudio(); detent(1400, 0.04); ui.mode = m; ui.modeAt = performance.now(); sync(true); };
@@ -111,10 +112,63 @@ function sync(animate) {
 }
 model.listeners.push(() => sync()); sync();
 
-// ---------- LED ring + printed scale ----------
+// ---------- Live audio: everything on screen follows the real signal ----------
+let bus = null, analyser = null, capNode = null, capStream = null, demoTimer = null, demoNext = 0, source = 'yok', toast = { t: 0, s: '' };
+const tbuf = new Float32Array(1024), hist = [];
+let NOW = 0;
+function initBus() {
+  ensureAudio(); if (bus) return;
+  bus = ac.createGain(); analyser = ac.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0;
+  bus.connect(analyser); bus.connect(ac.destination); window.fxBus = bus;
+}
+function sample(now) {
+  let v = 0;
+  if (analyser) { analyser.getFloatTimeDomainData(tbuf); for (let i = 0; i < tbuf.length; i++) { const a = Math.abs(tbuf[i]); if (a > v) v = a; } }
+  v = Math.min(1, Math.pow(v * 1.7, 0.75));
+  const prev = hist.length ? hist[hist.length - 1].v : 0;
+  hist.push({ t: now, v: Math.max(v, prev * 0.82) });           // fast attack, short release
+  while (hist.length && now - hist[0].t > 1400) hist.shift();
+}
+// Signal level `ago` milliseconds in the past (0 = right now).
+function env(ago) { const t = NOW - ago; for (let i = hist.length - 1; i >= 0; i--) if (hist[i].t <= t) return hist[i].v; return 0; }
+
+// Built-in demo loop so the reaction is visible without any capture permission.
+function demoStep() {
+  const beat = 60 / 112;
+  while (demoNext < ac.currentTime + 0.2) {
+    const n = Math.round(demoNext / (beat / 2)), t = demoNext;
+    if (n % 4 === 0) { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.16); g.gain.setValueAtTime(0.55, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3); o.connect(g).connect(bus); o.start(t); o.stop(t + 0.32); }
+    if (n % 2 === 1) { const b = ac.createBuffer(1, 2205, 44100), c = b.getChannelData(0); for (let i = 0; i < c.length; i++) c[i] = (Math.random() * 2 - 1) * (1 - i / c.length); const sN = ac.createBufferSource(), h = ac.createBiquadFilter(), g = ac.createGain(); sN.buffer = b; h.type = 'highpass'; h.frequency.value = 6000; g.gain.value = 0.16; sN.connect(h).connect(g).connect(bus); sN.start(t); }
+    const notes = [55, 55, 65.4, 49, 55, 73.4, 65.4, 49], o = ac.createOscillator(), g = ac.createGain(), f = ac.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.value = notes[n % 8]; f.type = 'lowpass'; f.frequency.value = 420; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(n % 4 === 0 ? 0.05 : 0.14, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + beat / 2 - 0.02);
+    o.connect(f).connect(g).connect(bus); o.start(t); o.stop(t + beat / 2);
+    demoNext += beat / 2;
+  }
+}
+function stopSources() {
+  if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+  if (capNode) { capNode.disconnect(); capNode = null; }
+  if (capStream) { capStream.getTracks().forEach((t) => t.stop()); capStream = null; }
+}
+async function setSource(next) {
+  initBus(); stopSources(); source = next;
+  if (next === 'demo') { demoNext = ac.currentTime + 0.1; demoTimer = setInterval(demoStep, 50); }
+  if (next === 'pc') {
+    try {
+      const st = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include' });
+      if (!st.getAudioTracks().length) { st.getTracks().forEach((t) => t.stop()); throw new Error('no audio'); }
+      capStream = st; capNode = ac.createMediaStreamSource(st); capNode.connect(analyser);   // analysed only, never played back
+      st.getAudioTracks()[0].onended = () => { if (source === 'pc') setSource('yok'); };
+    } catch (err) { source = 'yok'; toast = { t: performance.now(), s: 'PC SESİ ALINAMADI' }; }
+  }
+  $('src').textContent = 'KAYNAK: ' + { yok: 'YOK', demo: 'DEMO', pc: 'PC' }[source];
+  $('src').classList.toggle('on', source !== 'yok');
+}
+$('src').onclick = () => setSource({ yok: 'demo', demo: 'pc', pc: 'yok' }[source]);
+
+// ---------- LED ring: a delay line. Sound enters at the top and travels the arc. ----------
 const rg = $('ring').getContext('2d'); rg.scale(2, 2);
 const C = 150, R_LED = 113, N = 96;
-const within = (deg, a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); for (const k of [-360, 0, 360]) if (deg + k >= lo - 0.5 && deg + k <= hi + 0.5) return true; return false; };
 function drawRing(now) {
   rg.clearRect(0, 0, 300, 300);
   rg.textAlign = 'center'; rg.textBaseline = 'middle'; rg.font = "700 9px 'Cascadia Mono', Consolas, monospace";
@@ -124,75 +178,83 @@ function drawRing(now) {
   else if (m === 'mod') { lab(-45, 'MONO', !ui.stereo); lab(45, 'STEREO', ui.stereo); }
   else for (let v = 0; v <= 200; v += 50) lab(-135 + v * 1.35, String(v));
   if (!ui.power) return;
-  const d = model.d, ph = phase(0) * 1000, fade = Math.min(1, (now - ui.modeAt) / 260);
-  const end = m === 'gec' ? d * 0.6 : MODES[m].angle();
-  const start = m === 'gec' ? 0 : m === 'mod' ? 0 : -135;
-  const head = m === 'gec' && Math.abs(d) >= 1 ? end * Math.min(1, ph / Math.abs(d)) : end;
-  const arrived = ph >= Math.abs(d), flashL = Math.exp(-ph / 150), flashR = arrived ? Math.exp(-(ph - Math.abs(d)) / 150) : 0;
+  const d = model.d, ad = Math.abs(d), sgn = d < 0 ? -1 : 1, fade = Math.min(1, (now - ui.modeAt) / 260);
+  const lv = Math.min(1, ui.vl / 130), rv = Math.min(1, ui.vr / 130);
   const sweepAge = (now - ui.sweep) / 700;
-  const base = m === 'sol' ? '40,180,255' : m === 'mod' ? '232,232,238' : '255,122,42';
   for (let i = 0; i < N; i++) {
     const deg = i * 360 / N - 180, a = (deg - 90) * Math.PI / 180, x = C + Math.cos(a) * R_LED, y = C + Math.sin(a) * R_LED;
-    const near = (t, w = 8) => { let q = Math.abs(deg - t) % 360; if (q > 180) q = 360 - q; return Math.max(0, 1 - q / w); };
     let col = null, al = 0, glow = 0;
     if (m === 'gec') {
-      const inArc = within(deg, 0, clamp(end, -179, 300)) || (end > 180 && within(deg + 360, 180, end));
-      if (ui.locked) { const sw = sweepAge < 1 ? Math.max(0, 1 - Math.abs((deg + 180) / 360 - sweepAge) * 7) : 0; if (inArc || sw > 0) { col = '47,210,124'; al = Math.max(0.6, sw, flashR * near(end)); glow = 10 * al; } }
-      else {
-        if (inArc) { col = base; al = 0.26; glow = 0; }
-        const h = near(head) * (arrived ? 0.35 + 0.65 * flashR : 1); if (h > 0.05) { col = '255,160,80'; al = Math.max(al, h); glow = 16 * h; }
-        const l = near(0) * (0.4 + 0.6 * flashL); if (l > 0.05) { col = '40,180,255'; al = Math.max(0.45, l); glow = 16 * l; }
+      // Position along the arc in ms: 0 at the top, |d| at the end.
+      let pos = (deg * sgn) / 0.6; if (pos < -3 && ad * 0.6 > 180) pos = ((deg * sgn + 360)) / 0.6;
+      const inArc = pos >= -3 && pos <= ad + 3;
+      if (inArc) {
+        const e = env(Math.max(0, pos)), isHead = pos <= 6, isTail = pos >= ad - 6;
+        col = ui.locked ? '47,210,124' : isHead ? '40,180,255' : '255,122,42';
+        al = (isHead || isTail ? 0.34 : 0.13) + (isHead || isTail ? 0.66 : 0.8) * e; glow = 2 + 16 * e * (isHead || isTail ? 1 : 0.7);
       }
+      if (ui.locked && sweepAge < 1) { const sw = Math.max(0, 1 - Math.abs((deg + 180) / 360 - sweepAge) * 7); if (sw > al) { col = '47,210,124'; al = sw; glow = 14 * sw; } }
     } else if (m === 'mod') {
-      const left = deg < 0;
-      if (Math.abs(deg) < 100) { col = ui.stereo ? (left ? '40,180,255' : '255,122,42') : base; al = 0.35 + 0.5 * (left ? flashL : flashL); glow = 8 * al; }
-    } else if (within(deg, start, end)) { col = base; al = 0.45 + 0.4 * near(end, 12); glow = 6 + 10 * near(end, 12); }
+      if (Math.abs(deg) < 100) { const left = deg < 0, e = env(left ? 0 : ad) * (left ? lv : rv); col = ui.stereo ? (left ? '40,180,255' : '255,122,42') : '232,232,238'; al = 0.16 + 0.84 * e; glow = 3 + 12 * e; }
+    } else {
+      const v = m === 'sol' ? ui.vl : ui.vr, end = -135 + v * 1.35;
+      if (deg >= -135.5 && deg <= end + 0.5) { const e = env(m === 'sol' ? 0 : ad) * Math.min(1, v / 130), frac = (deg + 135) / 270; col = m === 'sol' ? '40,180,255' : '255,122,42'; const lit = e * 1.15 > frac * (270 / Math.max(1, end + 135)) * 0.9; al = lit ? 0.95 : 0.2; glow = lit ? 12 : 1; }
+    }
     al *= fade;
     rg.beginPath(); rg.arc(x, y, col ? 3.1 : 2, 0, 7);
-    if (col) { rg.fillStyle = `rgba(${col},${al})`; rg.shadowColor = `rgba(${col},1)`; rg.shadowBlur = glow; } else { rg.fillStyle = 'rgba(255,255,255,.06)'; rg.shadowBlur = 0; }
+    if (col) { rg.fillStyle = `rgba(${col},${Math.min(1, al)})`; rg.shadowColor = `rgba(${col},1)`; rg.shadowBlur = glow; } else { rg.fillStyle = 'rgba(255,255,255,.06)'; rg.shadowBlur = 0; }
     rg.fill(); rg.shadowBlur = 0;
   }
+  // The dial's own marker breathes with the level reaching the delayed ear.
+  const e = env(m === 'sol' ? 0 : ad);
+  document.querySelector('.mark').style.boxShadow = `0 0 ${6 + 18 * e}px rgba(255,106,26,${0.5 + 0.5 * e})`;
 }
 
 // ---------- OLED: one full screen per mode ----------
 const og = $('oled').getContext('2d'); og.scale(2, 2);
 const F = (px, w = 500) => `${w} ${px}px 'Cascadia Mono', Consolas, monospace`;
-function segBar(x, y, w, n, v, col) { const sw = w / n; for (let i = 0; i < n; i++) { og.fillStyle = i < Math.round(v * n) ? col : 'rgba(255,255,255,.10)'; og.fillRect(x + i * sw, y, sw - 2, 10); } }
+function lane(x0, x1, y, h, col, shift, gain) {           // scrolling level history, newest on the right
+  const span = 620, n = 100, bw = (x1 - x0) / n;
+  og.fillStyle = col;
+  for (let i = 0; i < n; i++) { const ago = (1 - i / (n - 1)) * span, v = env(ago + shift) * gain, bh = Math.max(1, v * h); og.globalAlpha = lastAlpha * (0.35 + 0.65 * Math.min(1, v * 1.4)); og.fillRect(x0 + i * bw, y - bh / 2, bw - 1, bh); }
+  og.globalAlpha = lastAlpha;
+}
+let lastAlpha = 1;
 function drawOled(now) {
   og.clearRect(0, 0, 332, 150);
   if (!ui.power) return;
-  const m = ui.mode, d = model.d, ph = phase(0) * 1000, k = Math.min(1, (now - ui.modeAt) / 220), slide = (1 - k) * (1 - k) * 14;
-  og.save(); og.globalAlpha = k; og.translate(0, slide);
+  const m = ui.mode, d = model.d, ad = Math.abs(d), k = Math.min(1, (now - ui.modeAt) / 220), slide = (1 - k) * (1 - k) * 14;
+  const lv = Math.min(1.3, ui.vl / 100), rv = Math.min(1.3, ui.vr / 100);
+  og.save(); og.globalAlpha = lastAlpha = k; og.translate(0, slide);
   og.textAlign = 'left'; og.textBaseline = 'alphabetic';
-  const head = (t, c) => { og.font = F(10, 700); og.fillStyle = c; og.fillText(t, 16, 26); };
-  const big = (t, unit, c) => { og.font = F(66, 400); og.fillStyle = c; og.fillText(t, 12, 92); const w = og.measureText(t).width; og.font = F(15); og.fillStyle = 'rgba(255,255,255,.5)'; og.fillText(unit, 20 + w, 92); };
+  const head = (t, c) => { og.font = F(10, 700); og.fillStyle = c; og.fillText(t, 16, 24); };
+  const right = (t) => { og.font = F(9, 700); og.textAlign = 'right'; og.fillStyle = 'rgba(255,255,255,.55)'; og.fillText(t, 316, 24); og.textAlign = 'left'; };
+  const big = (t, unit, c, y = 80, px = 58) => { og.font = F(px, 400); og.fillStyle = c; og.fillText(t, 12, y); const w = og.measureText(t).width; og.font = F(14); og.fillStyle = 'rgba(255,255,255,.5)'; og.fillText(unit, 20 + w, y); };
   if (m === 'gec') {
-    const lock = ui.locked, c = lock ? '#3ee08a' : '#f4f4f6';
-    head(lock ? 'GECİKME · KİLİTLİ' : 'GECİKME', lock ? '#3ee08a' : '#ff8a3d'); big(String(d), 'ms', c);
-    const x0 = 16, x1 = 316, y = 122, sc = (x1 - x0) / 520, lx = x0 + Math.max(0, -d) * sc, rx = x0 + Math.max(0, d) * sc;
-    og.fillStyle = 'rgba(255,255,255,.12)'; og.fillRect(x0, y, x1 - x0, 1);
-    const tL = Math.max(0, -d), tR = Math.max(0, d);
-    const f = (t0) => (ph >= t0 ? Math.exp(-(ph - t0) / 170) : 0);
-    const bar = (x, col, fl, up) => { og.fillStyle = col; og.shadowColor = col; og.shadowBlur = 12 * fl; og.fillRect(x - 1.5, up ? y - 12 - 5 * fl : y + 1, 3, 12 + 5 * fl); og.shadowBlur = 0; };
-    bar(lx, lock ? '#3ee08a' : '#28b4ff', f(tL), true); bar(rx, lock ? '#3ee08a' : '#ff7a2a', f(tR), false);
-    og.fillStyle = 'rgba(255,255,255,.3)'; og.fillRect(x0 + Math.min(520, ph) * sc, y - 14, 1, 28);
-    og.font = F(9, 700); og.textAlign = 'right'; og.fillStyle = 'rgba(255,255,255,.55)'; og.fillText(d >= 0 ? 'SAĞ KULAK BEKLİYOR' : 'SOL KULAK BEKLİYOR', 316, 26);
+    const lock = ui.locked;
+    head(lock ? 'GECİKME · KİLİTLİ' : 'GECİKME', lock ? '#3ee08a' : '#ff8a3d'); right(d >= 0 ? 'SAĞ KULAK BEKLİYOR' : 'SOL KULAK BEKLİYOR');
+    big(String(d), 'ms', lock ? '#3ee08a' : '#f4f4f6');
+    og.font = F(8, 700); og.fillStyle = '#28b4ff'; og.fillText('SOL', 16, 104); og.fillStyle = '#ff7a2a'; og.fillText('SAĞ', 16, 130);
+    // Same signal twice: the waiting ear is the same shape, shifted by the delay.
+    lane(44, 316, 101, 20, lock ? '#3ee08a' : '#28b4ff', d < 0 ? ad : 0, lv);
+    lane(44, 316, 127, 20, lock ? '#3ee08a' : '#ff7a2a', d > 0 ? ad : 0, rv);
+    const xs = 316 - (ad / 620) * 272; og.strokeStyle = 'rgba(255,255,255,.45)'; og.setLineDash([2, 3]); og.lineWidth = 1;
+    og.beginPath(); og.moveTo(xs + .5, 88); og.lineTo(xs + .5, 140); og.stroke(); og.setLineDash([]);
   } else if (m === 'sol' || m === 'sag') {
     const L = m === 'sol', v = L ? ui.vl : ui.vr, c = L ? '#28b4ff' : '#ff7a2a';
-    head(L ? 'SOL KULAK · SES' : 'SAĞ KULAK · SES', c); big(String(v), '%', '#f4f4f6');
-    segBar(16, 112, 300, 40, v / 200, c);
-    og.font = F(9, 700); og.textAlign = 'right'; og.fillStyle = 'rgba(255,255,255,.55)'; og.fillText(L ? 'PHONAK · BLUETOOTH' : 'EARPODS · KABLOLU', 316, 26);
-    og.fillStyle = c; og.globalAlpha = k * (0.35 + 0.65 * Math.exp(-ph / 200)); og.fillRect(16, 128, 300 * Math.min(1, v / 200), 3);
+    head(L ? 'SOL KULAK · SES' : 'SAĞ KULAK · SES', c); right(L ? 'PHONAK · BLUETOOTH' : 'EARPODS · KABLOLU'); big(String(v), '%', '#f4f4f6');
+    lane(16, 316, 116, 40, c, L ? 0 : ad, v / 100);
   } else {
-    head('KANAL', '#e8e8ee'); og.font = F(46, 400); og.fillStyle = '#f4f4f6'; og.fillText(ui.stereo ? 'STEREO' : 'MONO', 14, 84);
-    og.font = F(10); og.fillStyle = 'rgba(255,255,255,.6)';
-    og.fillText(ui.stereo ? 'SOL KANAL → SOL KULAK' : 'TÜM SES → SOL KULAK', 16, 112); og.fillText(ui.stereo ? 'SAĞ KANAL → SAĞ KULAK' : 'TÜM SES → SAĞ KULAK', 16, 130);
-    og.fillStyle = '#28b4ff'; og.fillRect(250, 104, 28, 10); og.fillStyle = ui.stereo ? '#ff7a2a' : '#28b4ff'; og.fillRect(250, 122, 28, 10);
-    if (!ui.stereo) { og.fillStyle = '#ff7a2a'; og.fillRect(282, 104, 28, 10); og.fillRect(282, 122, 28, 10); }
+    head('KANAL', '#e8e8ee'); big(ui.stereo ? 'STEREO' : 'MONO', '', '#f4f4f6', 74, 44);
+    og.font = F(8, 700); og.fillStyle = '#28b4ff'; og.fillText('SOL', 16, 104); og.fillStyle = '#ff7a2a'; og.fillText('SAĞ', 16, 130);
+    lane(44, 316, 101, 20, ui.stereo ? '#28b4ff' : '#e8e8ee', 0, lv); lane(44, 316, 127, 20, ui.stereo ? '#ff7a2a' : '#e8e8ee', ad, rv);
+    right(ui.stereo ? 'SOL KANAL SOLA · SAĞ KANAL SAĞA' : 'TÜM SES İKİ KULAĞA');
   }
+  if (source === 'yok' && !model.on) { og.font = F(9, 700); og.textAlign = 'center'; og.fillStyle = 'rgba(255,255,255,.4)'; og.fillText('SES YOK · KAYNAK SEÇ YA DA TEST TIKI', 180, m === 'sol' || m === 'sag' ? 120 : 117); }
+  if (now - toast.t < 2600 && toast.s) { og.fillStyle = '#000'; og.fillRect(0, 0, 332, 150); og.font = F(12, 700); og.textAlign = 'center'; og.fillStyle = '#ffb020'; og.fillText(toast.s, 166, 70); og.font = F(9); og.fillStyle = 'rgba(255,255,255,.6)'; og.fillText('EKRAN PAYLAŞIMINDA "SİSTEM SESİ" SEÇİLMELİ', 166, 92); }
   og.restore();
 }
-function frame(now) { drawRing(now); drawOled(now); requestAnimationFrame(frame); }
+function frame(now) { NOW = now; sample(now); drawRing(now); drawOled(now); requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
 </script>
 </body>
