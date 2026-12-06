@@ -26,6 +26,17 @@ pub struct Ctl {
     pub queue_ms: [AtomicI32; 2],
     pub ppm: [AtomicI32; 2],
     pub peak: [AtomicI32; 2],
+    /// Output A (wired) is currently playing. While it is not, B plays undelayed.
+    pub a_active: AtomicBool,
+    /// Output B (Bluetooth) is currently playing. While it is not, A plays with
+    /// no added delay (only the cushion), because there is nothing to sync to.
+    pub b_active: AtomicBool,
+    /// Extra gain from the sink endpoint's state, in thousandths (1000 = unity,
+    /// 0 = silent). The audio thread sets it to 0 while the sink endpoint is
+    /// muted. The endpoint's volume LEVEL is deliberately not applied here:
+    /// WASAPI loopback already follows it (measured), so applying it again would
+    /// double the effect.
+    pub sink_gain: AtomicI32,
 }
 
 impl Default for Ctl {
@@ -38,14 +49,42 @@ impl Default for Ctl {
             queue_ms: Default::default(),
             ppm: Default::default(),
             peak: Default::default(),
+            a_active: AtomicBool::new(true),
+            b_active: AtomicBool::new(true),
+            sink_gain: AtomicI32::new(1000),
         }
     }
 }
 
-/// How long output `idx` must hold audio back for a given offset.
-pub fn delay_ms(idx: usize, offset_ms: i32) -> f64 {
-    let d = if idx == 0 { offset_ms } else { -offset_ms };
-    d.max(0) as f64
+impl Ctl {
+    /// Marks output `idx` (0 = A, 1 = B) as playing or not playing.
+    pub fn set_active(&self, idx: usize, active: bool) {
+        if idx == 0 {
+            self.a_active.store(active, Relaxed);
+        } else {
+            self.b_active.store(active, Relaxed);
+        }
+    }
+
+    pub fn is_active(&self, idx: usize) -> bool {
+        if idx == 0 {
+            self.a_active.load(Relaxed)
+        } else {
+            self.b_active.load(Relaxed)
+        }
+    }
+}
+
+/// How long output `idx` must hold audio back for a given offset. The offset
+/// only means something while both outputs play: if the other output is not
+/// active there is nothing to line up with, so this one plays undelayed.
+pub fn delay_ms(idx: usize, offset_ms: i32, a_active: bool, b_active: bool) -> f64 {
+    let (d, other_active) = if idx == 0 { (offset_ms, b_active) } else { (-offset_ms, a_active) };
+    if other_active {
+        d.max(0) as f64
+    } else {
+        0.0
+    }
 }
 
 /// 5 ms, 1 kHz burst once a second.
@@ -70,6 +109,11 @@ pub struct Reader {
     next: [f32; 2],
     /// Smoothed queue error in source frames.
     ema: f64,
+    /// Current sink gain, glided towards `Ctl::sink_gain` to avoid clicks.
+    /// None until the first buffer, which starts at the target without a glide.
+    gain: Option<f32>,
+    /// Largest gain change per output frame (a full glide takes about 5 ms).
+    gain_step: f32,
 }
 
 impl Reader {
@@ -84,13 +128,20 @@ impl Reader {
             cur: [0.0; 2],
             next: [0.0; 2],
             ema: 0.0,
+            gain: None,
+            gain_step: (1.0 / (0.005 * dst_rate as f64)) as f32,
         }
     }
 
     /// Fills one device buffer. Runs on the device's audio thread.
     pub fn fill(&mut self, out: &mut [f32], queue: &Queue, ctl: &Ctl) {
         let frames = out.len() / self.channels;
-        let delay = delay_ms(self.idx, ctl.offset_ms.load(Relaxed));
+        let delay = delay_ms(
+            self.idx,
+            ctl.offset_ms.load(Relaxed),
+            ctl.a_active.load(Relaxed),
+            ctl.b_active.load(Relaxed),
+        );
         let target = (CUSHION_MS + delay) * self.src_rate / 1000.0;
         let need = frames as f64 * self.ratio;
         let jump = JUMP_MS * self.src_rate / 1000.0;
@@ -120,6 +171,8 @@ impl Reader {
         let step = self.ratio * (1.0 + adj);
         let mono = ctl.mono.load(Relaxed);
         let vol = ctl.vol[self.idx].load(Relaxed) as f32 / 100.0;
+        let gain_target = ctl.sink_gain.load(Relaxed) as f32 / 1000.0;
+        let mut gain = self.gain.unwrap_or(gain_target);
         let mut peak = 0.0f32;
 
         for frame in out.chunks_exact_mut(self.channels) {
@@ -143,12 +196,14 @@ impl Reader {
                 (false, 0) => r,
                 (false, _) => l,
             };
-            let s = (s * vol).clamp(-1.0, 1.0);
+            gain += (gain_target - gain).clamp(-self.gain_step, self.gain_step);
+            let s = (s * vol * gain).clamp(-1.0, 1.0);
             peak = peak.max(s.abs());
             frame.fill(s);
             self.frac += step;
         }
 
+        self.gain = Some(gain);
         let err = q.len() as f64 - target;
         self.ema += (err - self.ema) * 0.01;
         self.report(ctl, q.len(), adj, peak);
@@ -172,10 +227,60 @@ mod tests {
 
     #[test]
     fn positive_offset_delays_only_wired() {
-        assert_eq!(delay_ms(0, 120), 120.0);
-        assert_eq!(delay_ms(1, 120), 0.0);
-        assert_eq!(delay_ms(0, -30), 0.0);
-        assert_eq!(delay_ms(1, -30), 30.0);
+        assert_eq!(delay_ms(0, 120, true, true), 120.0);
+        assert_eq!(delay_ms(1, 120, true, true), 0.0);
+        assert_eq!(delay_ms(0, -30, true, true), 0.0);
+        assert_eq!(delay_ms(1, -30, true, true), 30.0);
+    }
+
+    #[test]
+    fn missing_bluetooth_means_wired_plays_undelayed() {
+        assert_eq!(delay_ms(0, 180, true, false), 0.0);
+        assert_eq!(delay_ms(0, 180, false, false), 0.0);
+        // B coming back restores the configured offset.
+        assert_eq!(delay_ms(0, 180, true, true), 180.0);
+    }
+
+    #[test]
+    fn missing_wired_means_bluetooth_plays_undelayed_even_for_negative_offsets() {
+        assert_eq!(delay_ms(1, -50, false, true), 0.0);
+        assert_eq!(delay_ms(1, 50, false, true), 0.0);
+        assert_eq!(delay_ms(1, -50, true, true), 50.0);
+    }
+
+    #[test]
+    fn reader_skips_delay_while_b_is_inactive() {
+        let ctl = Ctl::default();
+        ctl.mono.store(false, Relaxed); // the test signal is L = -R, which mono cancels
+        ctl.offset_ms.store(100, Relaxed);
+        ctl.b_active.store(false, Relaxed);
+        // 20 ms cushion + one 10 ms buffer is enough when no delay applies.
+        let q = queue_with(48000 * 20 / 1000 + 480 + 10);
+        let mut r = Reader::new(0, 48000, 48000, 2);
+        let mut out = vec![0.0f32; 960];
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().any(|s| *s != 0.0), "A must play with only the cushion");
+
+        // With B back, the same amount of queued audio is not enough any more.
+        ctl.b_active.store(true, Relaxed);
+        let q = queue_with(48000 * 20 / 1000 + 480 + 10);
+        let mut r = Reader::new(0, 48000, 48000, 2);
+        let mut out = vec![1.0f32; 960];
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().all(|s| *s == 0.0), "A waits for the offset again");
+    }
+
+    #[test]
+    fn reader_skips_delay_while_a_is_inactive() {
+        let ctl = Ctl::default();
+        ctl.offset_ms.store(-100, Relaxed);
+        ctl.a_active.store(false, Relaxed);
+        ctl.mono.store(false, Relaxed);
+        let q = queue_with(48000 * 20 / 1000 + 480 + 10);
+        let mut r = Reader::new(1, 48000, 48000, 2);
+        let mut out = vec![0.0f32; 960];
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().any(|s| *s != 0.0), "B must play undelayed when A is missing");
     }
 
     #[test]
@@ -234,6 +339,52 @@ mod tests {
         let step = before - q.lock().unwrap().len();
         assert!(used > 0);
         assert!((step as i64 - 480).abs() <= 4, "10 ms should use ~480 source frames, used {step}");
+    }
+
+    #[test]
+    fn muted_sink_gain_glides_to_silence_and_back() {
+        let ctl = Ctl::default();
+        ctl.mono.store(false, Relaxed);
+        // Constant 0.5 signal, so output levels read directly as the gain.
+        let q: Queue = Arc::new(Mutex::new(VecDeque::new()));
+        let top_up = |q: &Queue| {
+            let mut q = q.lock().unwrap();
+            while q.len() < 2000 {
+                q.push_back([0.5f32, 0.5]);
+            }
+        };
+        let mut r = Reader::new(1, 48000, 48000, 2);
+        let mut out = vec![0.0f32; 960]; // 480 frames = 10 ms
+        top_up(&q);
+        r.fill(&mut out, &q, &ctl);
+        assert!((out.last().unwrap() - 0.5).abs() < 1e-6, "plays at unity first");
+
+        ctl.sink_gain.store(0, Relaxed);
+        top_up(&q);
+        r.fill(&mut out, &q, &ctl);
+        assert!(out[..8].iter().all(|s| *s > 0.45), "starts the glide near unity, no jump");
+        assert!(out[out.len() - 8..].iter().all(|s| *s == 0.0), "silent by the end of the buffer");
+        top_up(&q);
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().all(|s| *s == 0.0), "stays silent while muted");
+
+        ctl.sink_gain.store(1000, Relaxed);
+        top_up(&q);
+        r.fill(&mut out, &q, &ctl);
+        assert!(out[..8].iter().all(|s| *s < 0.05), "gain glides up instead of jumping");
+        assert!((out.last().unwrap() - 0.5).abs() < 1e-6, "full level after the glide");
+    }
+
+    #[test]
+    fn sink_gain_muted_from_the_start_is_silent() {
+        let ctl = Ctl::default();
+        ctl.mono.store(false, Relaxed);
+        ctl.sink_gain.store(0, Relaxed);
+        let q = queue_with(30000);
+        let mut r = Reader::new(1, 48000, 48000, 2);
+        let mut out = vec![1.0f32; 960];
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().all(|s| *s == 0.0));
     }
 
     #[test]

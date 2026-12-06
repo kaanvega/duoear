@@ -24,4 +24,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: duoear-macos
-          path: target/release/duoear
+          path: target/release/duoear-cli

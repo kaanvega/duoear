@@ -1,0 +1,826 @@
+//! The audio backend: a [`Session`] owns one dedicated audio thread that owns
+//! every cpal stream (streams are never moved across threads), takes commands
+//! over a channel, and keeps A, B and the sink healthy.
+//!
+//! System audio goes to an unused "sink" output device. We capture that sink and
+//! replay it on two real outputs:
+//!   A = wired headphone (right ear), delayed so it matches
+//!   B = Bluetooth hearing aid (left ear), which is the slow one.
+//!
+//! A silent stream is kept open on the sink so capture never stalls; the test
+//! tick is played into that same stream, so it travels the same path as all
+//! other audio.
+//!
+//! Capture differs per platform:
+//!   Windows: WASAPI loopback, an input stream built on the sink OUTPUT device.
+//!   macOS:   the sink is BlackHole 2ch, which also shows up as an INPUT device;
+//!            whatever is played to its output is recorded from its input.
+//!
+//! Hot-plug: device loss is noticed from stream error callbacks (which wake the
+//! audio thread at once) and by re-enumerating devices about once per second.
+//! A missing device never stops the session; it is reported in [`Status`] and
+//! picked up again when it returns. While B is missing A plays with no added
+//! delay, and the other way round (see `Ctl::a_active` / `Ctl::b_active`).
+
+use crate::default_device::{self, DefaultGuard};
+use crate::engine::{self, Ctl, Queue, Reader};
+use crate::settings::Settings;
+use crate::{DEFAULT_A, DEFAULT_B, DEFAULT_SRC};
+use anyhow::{bail, Context, Result};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{DefaultStreamConfigError, Device, SampleFormat, Stream, StreamConfig, SupportedStreamConfig};
+use std::collections::VecDeque;
+use std::fmt;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// How often devices are re-enumerated.
+const RESCAN: Duration = Duration::from_secs(1);
+/// Minimum gap between two rescans triggered by stream errors, so a stream that
+/// fails the moment it is rebuilt cannot spin the audio thread.
+const WAKE_GAP: Duration = Duration::from_millis(250);
+/// How often the sink endpoint's mute is read (Windows).
+const VOLUME_POLL: Duration = Duration::from_millis(100);
+
+/// What one device is doing right now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeviceState {
+    Playing,
+    /// No matching device is present (yet).
+    Missing,
+    Error(String),
+}
+
+impl fmt::Display for DeviceState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DeviceState::Playing => write!(f, "çalıyor"),
+            DeviceState::Missing => write!(f, "bağlı değil"),
+            DeviceState::Error(e) => write!(f, "hata: {e}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceStatus {
+    /// The name needle this slot was configured with.
+    pub needle: String,
+    /// Full name of the device the needle resolved to, if any.
+    pub name: Option<String>,
+    pub state: DeviceState,
+}
+
+impl DeviceStatus {
+    fn new(needle: &str) -> Self {
+        Self { needle: needle.into(), name: None, state: DeviceState::Missing }
+    }
+}
+
+/// Snapshot of the session, from [`Session::status`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Status {
+    pub sink: DeviceStatus,
+    pub a: DeviceStatus,
+    pub b: DeviceStatus,
+    /// Windows: the sink is currently managed as the default output device
+    /// (it will be handed back on stop). Always false elsewhere.
+    pub default_device_managed: bool,
+    /// Why default-device management failed, if it did.
+    pub default_device_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionConfig {
+    /// Name needles (case-insensitive substrings) of the sink, A (wired) and B (Bluetooth).
+    pub src: String,
+    pub a: String,
+    pub b: String,
+    /// Windows only: make the sink the default output while the session runs.
+    pub manage_default_device: bool,
+    /// Calibration (offset, mono, volumes) applied to the controls before audio starts.
+    pub initial: Option<Settings>,
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self {
+            src: DEFAULT_SRC.into(),
+            a: DEFAULT_A.into(),
+            b: DEFAULT_B.into(),
+            manage_default_device: false,
+            initial: None,
+        }
+    }
+}
+
+impl From<&Settings> for SessionConfig {
+    fn from(s: &Settings) -> Self {
+        Self {
+            src: s.src.clone(),
+            a: s.a.clone(),
+            b: s.b.clone(),
+            manage_default_device: s.manage_default_device,
+            initial: Some(s.clone()),
+        }
+    }
+}
+
+enum Cmd {
+    SetDevices { src: String, a: String, b: String },
+    SetManageDefault(bool),
+    /// A stream reported an error: look at the devices soon.
+    Wake,
+    Stop,
+}
+
+/// Handle to the audio backend. Dropping it stops the streams, restores the
+/// default output device (if it was managed) and joins the audio thread.
+pub struct Session {
+    ctl: Arc<Ctl>,
+    status: Arc<Mutex<Status>>,
+    tx: Sender<Cmd>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Session {
+    /// Starts the audio thread and returns once its first device scan is done
+    /// (so [`Session::status`] is meaningful right away). Never fails: missing
+    /// devices and stream errors are reported through the status.
+    pub fn start(config: SessionConfig) -> Session {
+        let ctl = Arc::new(Ctl::default());
+        if let Some(s) = &config.initial {
+            s.apply(&ctl);
+        }
+        let mut initial = Status {
+            sink: DeviceStatus::new(&config.src),
+            a: DeviceStatus::new(&config.a),
+            b: DeviceStatus::new(&config.b),
+            default_device_managed: false,
+            default_device_error: None,
+        };
+        let (tx, rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+
+        let status = Arc::new(Mutex::new(initial.clone()));
+        let (thread_ctl, thread_status, thread_tx) = (ctl.clone(), status.clone(), tx.clone());
+        let spawned = std::thread::Builder::new().name("duoear-audio".into()).spawn(move || {
+            audio_thread(config, thread_ctl, thread_status, thread_tx, rx, ready_tx);
+        });
+        let handle = match spawned {
+            Ok(h) => {
+                // The first scan builds streams, which can take a moment.
+                let _ = ready_rx.recv_timeout(Duration::from_secs(15));
+                Some(h)
+            }
+            Err(e) => {
+                initial.sink.state = DeviceState::Error(format!("ses iş parçacığı başlatılamadı: {e}"));
+                *lock(&status) = initial;
+                None
+            }
+        };
+        Session { ctl, status, tx, handle }
+    }
+
+    /// The live controls (offset, mono, tick, volumes) and read-outs.
+    pub fn ctl(&self) -> Arc<Ctl> {
+        self.ctl.clone()
+    }
+
+    pub fn status(&self) -> Status {
+        lock(&self.status).clone()
+    }
+
+    /// Changes the device name needles; streams are rebuilt on the audio thread.
+    pub fn set_devices(&self, src: &str, a: &str, b: &str) {
+        let _ = self.tx.send(Cmd::SetDevices { src: src.into(), a: a.into(), b: b.into() });
+    }
+
+    /// Turns default-output management on or off while running (Windows only).
+    pub fn set_manage_default_device(&self, on: bool) {
+        let _ = self.tx.send(Cmd::SetManageDefault(on));
+    }
+
+    /// Stops the streams, restores the default device and joins the audio
+    /// thread. Same as dropping the session.
+    pub fn stop(self) {}
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Cmd::Stop);
+        if let Some(h) = self.handle.take() {
+            // A panic that escaped the audio thread must not take the caller down.
+            let _ = h.join();
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Names of all output devices, for device pickers. Empty if enumeration fails.
+pub fn list_output_devices() -> Vec<String> {
+    catch_unwind(|| output_devices().map(|d| d.into_iter().map(|(n, _)| n).collect()).unwrap_or_default())
+        .unwrap_or_default()
+}
+
+fn output_devices() -> Result<Vec<(String, Device)>> {
+    let host = cpal::default_host();
+    Ok(host
+        .output_devices()?
+        .filter_map(|d| d.name().ok().map(|n| (n, d)))
+        .collect())
+}
+
+fn input_devices() -> Result<Vec<(String, Device)>> {
+    let host = cpal::default_host();
+    Ok(host
+        .input_devices()?
+        .filter_map(|d| d.name().ok().map(|n| (n, d)))
+        .collect())
+}
+
+/// Whether a device name matches a name needle (case-insensitive substring).
+/// The Bluetooth "Hands-Free" endpoint is telephone quality, so it only matches
+/// when asked for by name. An empty needle matches nothing.
+pub fn name_matches(name: &str, needle: &str) -> bool {
+    let needle_l = needle.trim().to_lowercase();
+    if needle_l.is_empty() {
+        return false;
+    }
+    let n = name.to_lowercase();
+    n.contains(&needle_l) && (needle_l.contains("hands-free") || !n.contains("hands-free"))
+}
+
+/// Finds the first device (from `output_devices` or `input_devices`) whose name matches `needle`.
+pub fn find_device(devices: &[(String, Device)], needle: &str) -> Option<(String, Device)> {
+    devices.iter().find(|(name, _)| name_matches(name, needle)).cloned()
+}
+
+/// One-line description of a device's default config, for `--list`.
+pub fn describe(cfg: Result<SupportedStreamConfig, DefaultStreamConfigError>) -> String {
+    cfg.map(|c| format!("{} Hz, {} kanal, {:?}", c.sample_rate().0, c.channels(), c.sample_format()))
+        .unwrap_or_else(|e| format!("biçim okunamadı: {e}"))
+}
+
+/// Lists output and input devices as printable lines (name plus default format).
+pub fn describe_devices() -> Result<(Vec<String>, Vec<String>)> {
+    let outs = output_devices()?
+        .iter()
+        .map(|(n, d)| format!("{n}  [{}]", describe(d.default_output_config())))
+        .collect();
+    let ins = input_devices()?
+        .iter()
+        .map(|(n, d)| format!("{n}  [{}]", describe(d.default_input_config())))
+        .collect();
+    Ok((outs, ins))
+}
+
+fn output_config(device: &Device, name: &str) -> Result<StreamConfig> {
+    f32_config(device.default_output_config(), name)
+}
+
+fn f32_config(cfg: Result<SupportedStreamConfig, DefaultStreamConfigError>, name: &str) -> Result<StreamConfig> {
+    let cfg = cfg.with_context(|| format!("{name}: biçim okunamadı"))?;
+    if cfg.sample_format() != SampleFormat::F32 {
+        bail!("{name}: desteklenmeyen örnek biçimi {:?}", cfg.sample_format());
+    }
+    Ok(cfg.config())
+}
+
+/// Windows: loopback capture records the sink output device itself, so the
+/// capture config is the sink's output config.
+#[cfg(not(target_os = "macos"))]
+fn capture_source(sink: &Device, sink_cfg: &StreamConfig, _needle: &str) -> Result<(Device, StreamConfig)> {
+    Ok((sink.clone(), sink_cfg.clone()))
+}
+
+/// macOS: the sink (BlackHole) is also an input device; record from that one.
+/// Its channel count / sample rate may differ from its output side.
+#[cfg(target_os = "macos")]
+fn capture_source(_sink: &Device, _sink_cfg: &StreamConfig, needle: &str) -> Result<(Device, StreamConfig)> {
+    let inputs = input_devices()?;
+    let (name, dev) = find_device(&inputs, needle).ok_or_else(|| {
+        anyhow::anyhow!("kaynak (yutak) giriş cihazı bulunamadı: {needle} (BlackHole 2ch kurulu mu? `brew install blackhole-2ch`)")
+    })?;
+    let cfg = f32_config(dev.default_input_config(), &name)?;
+    Ok((dev, cfg))
+}
+
+/// Error callback shared by all streams: remember the failure, make the other
+/// output stop waiting for this one right away, and wake the audio thread.
+fn on_error(
+    failed: Arc<AtomicBool>,
+    active_idx: Option<usize>,
+    ctl: Arc<Ctl>,
+    tx: Sender<Cmd>,
+) -> impl FnMut(cpal::StreamError) + Send + 'static {
+    move |_e| {
+        if let Some(i) = active_idx {
+            ctl.set_active(i, false);
+        }
+        if !failed.swap(true, Relaxed) {
+            let _ = tx.send(Cmd::Wake);
+        }
+    }
+}
+
+struct OutSlot {
+    name: String,
+    /// Sample rate of the sink the Reader was built for.
+    src_rate: u32,
+    failed: Arc<AtomicBool>,
+    _stream: Stream,
+}
+
+struct SinkSlot {
+    name: String,
+    src_rate: u32,
+    failed: Arc<AtomicBool>,
+    _keepalive: Stream,
+    _capture: Stream,
+}
+
+/// Everything the audio thread owns.
+struct Worker {
+    src: String,
+    needles: [String; 2],
+    manage_default: bool,
+    ctl: Arc<Ctl>,
+    shared: Arc<Mutex<Status>>,
+    tx: Sender<Cmd>,
+    status: Status,
+    sink: Option<SinkSlot>,
+    out: [Option<OutSlot>; 2],
+    queues: [Queue; 2],
+    guard: Option<DefaultGuard>,
+    /// Windows: the sink endpoint's master controls, polled for mute.
+    #[cfg(windows)]
+    sink_volume: Option<crate::endpoint_volume::EndpointVolume>,
+}
+
+impl Worker {
+    fn new(config: &SessionConfig, ctl: Arc<Ctl>, shared: Arc<Mutex<Status>>, tx: Sender<Cmd>) -> Self {
+        let status = lock(&shared).clone();
+        let new_queue = || -> Queue { Arc::new(Mutex::new(VecDeque::new())) };
+        Self {
+            src: config.src.clone(),
+            needles: [config.a.clone(), config.b.clone()],
+            manage_default: config.manage_default_device,
+            ctl,
+            shared,
+            tx,
+            status,
+            sink: None,
+            out: [None, None],
+            queues: [new_queue(), new_queue()],
+            guard: None,
+            #[cfg(windows)]
+            sink_volume: None,
+        }
+    }
+
+    fn set_devices(&mut self, src: String, a: String, b: String) {
+        self.status.sink.needle = src.clone();
+        self.status.a.needle = a.clone();
+        self.status.b.needle = b.clone();
+        self.src = src;
+        self.needles = [a, b];
+    }
+
+    fn out_status(&mut self, idx: usize) -> &mut DeviceStatus {
+        if idx == 0 {
+            &mut self.status.a
+        } else {
+            &mut self.status.b
+        }
+    }
+
+    /// One pass of "make reality match the configuration".
+    fn tick(&mut self) {
+        let devices = match output_devices() {
+            Ok(d) => d,
+            // Enumeration itself failed: keep what runs now and look again later.
+            Err(e) => {
+                if self.sink.is_none() {
+                    self.status.sink.state = DeviceState::Error(format!("cihazlar listelenemedi: {e}"));
+                    *lock(&self.shared) = self.status.clone();
+                }
+                return;
+            }
+        };
+        let sink_name = find_device(&devices, &self.src).map(|(n, _)| n);
+        self.update_default_device(sink_name.as_deref());
+        self.update_sink(&devices, sink_name.as_deref());
+        for idx in 0..2 {
+            self.update_output(idx, &devices, sink_name.as_deref());
+        }
+        self.status.default_device_managed = self.guard.is_some() && default_device::SUPPORTED;
+        *lock(&self.shared) = self.status.clone();
+    }
+
+    fn update_default_device(&mut self, sink_name: Option<&str>) {
+        let want = self.manage_default && default_device::SUPPORTED;
+        if let Some(g) = &self.guard {
+            let stale_sink = sink_name.is_some_and(|n| n != g.sink_name());
+            if !want || stale_sink {
+                if let Some(mut g) = self.guard.take() {
+                    if let Err(e) = g.restore() {
+                        self.status.default_device_error = Some(e);
+                    }
+                }
+            }
+        }
+        if want && self.guard.is_none() {
+            if let Some(name) = sink_name {
+                match DefaultGuard::engage(name) {
+                    Ok(g) => {
+                        self.guard = Some(g);
+                        self.status.default_device_error = None;
+                    }
+                    Err(e) => self.status.default_device_error = Some(e),
+                }
+            }
+        } else if !want {
+            self.status.default_device_error = None;
+        }
+    }
+
+    fn update_sink(&mut self, devices: &[(String, Device)], resolved: Option<&str>) {
+        if let Some(s) = &self.sink {
+            let gone = s.failed.load(Relaxed) || resolved != Some(s.name.as_str());
+            if gone {
+                // Streams first; outputs keep running (silently) until the new
+                // sink shows up, and are rebuilt if its sample rate differs.
+                self.sink = None;
+                self.close_sink_volume();
+            }
+        }
+        if self.sink.is_none() {
+            self.status.sink.name = resolved.map(String::from);
+            self.status.sink.state = match resolved {
+                None => DeviceState::Error(sink_missing_text(&self.src)),
+                Some(name) => {
+                    let dev = devices.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone());
+                    match dev.map(|d| self.build_sink(name, &d)) {
+                        Some(Ok(slot)) => {
+                            self.sink = Some(slot);
+                            self.open_sink_volume(name);
+                            DeviceState::Playing
+                        }
+                        Some(Err(e)) => DeviceState::Error(format!("{e:#}")),
+                        None => DeviceState::Missing,
+                    }
+                }
+            };
+        }
+    }
+
+    fn update_output(&mut self, idx: usize, devices: &[(String, Device)], sink_name: Option<&str>) {
+        let needle = self.needles[idx].clone();
+        let resolved = find_device(devices, &needle);
+        let resolved_name = resolved.as_ref().map(|(n, _)| n.clone());
+        let sink_rate = self.sink.as_ref().map(|s| s.src_rate);
+
+        // Why this output must not use the resolved device, if anything.
+        let conflict = match &resolved_name {
+            Some(n) if Some(n.as_str()) == sink_name => {
+                Some("yutak cihaz aynı zamanda çıkış olamaz (ses sonsuz döngüye girer)".to_string())
+            }
+            Some(n) if idx == 1 && find_device(devices, &self.needles[0]).is_some_and(|(a, _)| a == *n) => {
+                Some("A ile aynı cihaz seçilmiş".to_string())
+            }
+            _ => None,
+        };
+
+        if let Some(o) = &self.out[idx] {
+            let keep = conflict.is_none()
+                && !o.failed.load(Relaxed)
+                && resolved_name.as_deref() == Some(o.name.as_str())
+                && sink_rate.map_or(true, |r| r == o.src_rate);
+            if !keep {
+                self.out[idx] = None;
+                self.ctl.set_active(idx, false);
+            }
+        }
+
+        if self.out[idx].is_none() {
+            let state = match (&resolved, conflict) {
+                (None, _) => DeviceState::Missing,
+                (Some(_), Some(c)) => DeviceState::Error(c),
+                (Some((name, dev)), None) => match sink_rate {
+                    None => DeviceState::Error("yutak cihaz hazır değil, bekleniyor".into()),
+                    Some(rate) => match self.build_output(idx, name, dev, rate) {
+                        Ok(slot) => {
+                            self.out[idx] = Some(slot);
+                            self.ctl.set_active(idx, true);
+                            DeviceState::Playing
+                        }
+                        Err(e) => DeviceState::Error(format!("{e:#}")),
+                    },
+                },
+            };
+            let st = self.out_status(idx);
+            st.name = resolved_name;
+            st.state = state;
+        } else {
+            let st = self.out_status(idx);
+            st.name = resolved_name;
+            st.state = DeviceState::Playing;
+        }
+    }
+
+    fn build_output(&mut self, idx: usize, name: &str, device: &Device, src_rate: u32) -> Result<OutSlot> {
+        let cfg = output_config(device, name)?;
+        // Anything left in the queue is old audio that must not be played.
+        lock(&self.queues[idx]).clear();
+        let queue = self.queues[idx].clone();
+        let ctl = self.ctl.clone();
+        let failed = Arc::new(AtomicBool::new(false));
+        let mut reader = Reader::new(idx, src_rate, cfg.sample_rate.0, cfg.channels as usize);
+        let stream = device.build_output_stream(
+            &cfg,
+            move |out: &mut [f32], _| reader.fill(out, &queue, &ctl),
+            on_error(failed.clone(), Some(idx), self.ctl.clone(), self.tx.clone()),
+            None,
+        )?;
+        stream.play()?;
+        Ok(OutSlot { name: name.into(), src_rate, failed, _stream: stream })
+    }
+
+    fn build_sink(&mut self, name: &str, device: &Device) -> Result<SinkSlot> {
+        // Keep-alive/tick config (sink output side) and capture config (may differ on macOS).
+        let ka_cfg = output_config(device, name)?;
+        let ka_rate = ka_cfg.sample_rate.0;
+        let ka_ch = ka_cfg.channels as usize;
+        let (cap_dev, cap_cfg) = capture_source(device, &ka_cfg, &self.src)?;
+        // The queues hold audio at the capture rate, so the Readers resample from it.
+        let src_rate = cap_cfg.sample_rate.0;
+        let cap_ch = cap_cfg.channels as usize;
+        let failed = Arc::new(AtomicBool::new(false));
+
+        // Old audio belongs to the old sink.
+        for q in &self.queues {
+            lock(q).clear();
+        }
+
+        // Keep-alive + test tick, played into the sink itself.
+        let ka_ctl = self.ctl.clone();
+        let mut ka_frame: u64 = 0;
+        let keepalive = device.build_output_stream(
+            &ka_cfg,
+            move |out: &mut [f32], _| {
+                let tick = ka_ctl.tick.load(Relaxed);
+                for frame in out.chunks_mut(ka_ch) {
+                    let s = if tick { engine::tick_sample(ka_frame, ka_rate) } else { 0.0 };
+                    frame.fill(s);
+                    ka_frame += 1;
+                }
+            },
+            on_error(failed.clone(), None, self.ctl.clone(), self.tx.clone()),
+            None,
+        )?;
+        keepalive.play()?;
+
+        // Capture of the sink (loopback on Windows, BlackHole input on macOS).
+        // Only outputs that are playing get fed, so a missing B does not hoard audio.
+        let cap_queues = self.queues.clone();
+        let cap_ctl = self.ctl.clone();
+        let max_len = src_rate as usize * 2;
+        let capture = cap_dev.build_input_stream(
+            &cap_cfg,
+            move |data: &[f32], _| {
+                for (idx, q) in cap_queues.iter().enumerate() {
+                    if !cap_ctl.is_active(idx) {
+                        continue;
+                    }
+                    let mut q = lock(q);
+                    for frame in data.chunks_exact(cap_ch) {
+                        let l = frame[0];
+                        let r = if cap_ch > 1 { frame[1] } else { l };
+                        q.push_back([l, r]);
+                    }
+                    let excess = q.len().saturating_sub(max_len);
+                    q.drain(..excess);
+                }
+            },
+            on_error(failed.clone(), None, self.ctl.clone(), self.tx.clone()),
+            None,
+        )?;
+        capture.play()?;
+
+        Ok(SinkSlot { name: name.into(), src_rate, failed, _keepalive: keepalive, _capture: capture })
+    }
+
+    /// Windows: starts following the sink endpoint's mute (see `poll_volume`).
+    #[cfg(windows)]
+    fn open_sink_volume(&mut self, sink_name: &str) {
+        self.sink_volume = crate::endpoint_volume::EndpointVolume::open(sink_name).ok();
+        self.poll_volume();
+    }
+
+    #[cfg(not(windows))]
+    fn open_sink_volume(&mut self, _sink_name: &str) {}
+
+    #[cfg(windows)]
+    fn close_sink_volume(&mut self) {
+        self.sink_volume = None;
+        self.ctl.sink_gain.store(1000, Relaxed);
+    }
+
+    #[cfg(not(windows))]
+    fn close_sink_volume(&mut self) {}
+
+    /// Windows: keyboard volume keys and mute act on the sink endpoint once the
+    /// sink is the default device. Measured on the target machine: WASAPI
+    /// loopback already follows the endpoint's volume LEVEL (so that must not be
+    /// applied again) but NOT its mute, so mute is mirrored here as a gain of 0.
+    /// Called about 10 times a second.
+    #[cfg(windows)]
+    fn poll_volume(&mut self) {
+        if let Some(v) = &self.sink_volume {
+            if let Ok(muted) = v.muted() {
+                self.ctl.sink_gain.store(if muted { 0 } else { 1000 }, Relaxed);
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn poll_volume(&mut self) {}
+
+    /// Drops every stream and marks all outputs inactive (after a panic, or on stop).
+    fn teardown(&mut self) {
+        self.sink = None;
+        self.close_sink_volume();
+        self.out = [None, None];
+        self.ctl.set_active(0, false);
+        self.ctl.set_active(1, false);
+    }
+
+    fn mark_internal_error(&mut self, what: &str) {
+        self.teardown();
+        let state = DeviceState::Error(format!("iç hata: {what}"));
+        self.status.sink.state = state.clone();
+        self.status.a.state = state.clone();
+        self.status.b.state = state;
+        *lock(&self.shared) = self.status.clone();
+    }
+
+    /// Stops the streams, then hands the default device back.
+    fn shutdown(&mut self) {
+        self.teardown();
+        if let Some(mut g) = self.guard.take() {
+            let _ = g.restore();
+        }
+        self.status.default_device_managed = false;
+        *lock(&self.shared) = self.status.clone();
+    }
+}
+
+fn sink_missing_text(needle: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("kaynak (yutak) cihaz bulunamadı: {needle} (BlackHole 2ch kurulu mu? `brew install blackhole-2ch`)")
+    } else {
+        format!("kaynak (yutak) cihaz bulunamadı: {needle}")
+    }
+}
+
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "bilinmeyen".into())
+}
+
+/// Body of the audio thread. COM (Windows) is initialised here, before any cpal
+/// call, in the same single-threaded-apartment mode cpal uses itself.
+fn audio_thread(
+    config: SessionConfig,
+    ctl: Arc<Ctl>,
+    shared: Arc<Mutex<Status>>,
+    tx: Sender<Cmd>,
+    rx: Receiver<Cmd>,
+    ready: Sender<()>,
+) {
+    #[cfg(windows)]
+    let _com = crate::wincom::ComGuard::new();
+
+    // Marks both outputs inactive from the start: nothing plays yet.
+    ctl.set_active(0, false);
+    ctl.set_active(1, false);
+    let mut worker = Worker::new(&config, ctl, shared, tx);
+
+    let mut last_tick = Instant::now();
+    let mut next = last_tick;
+    let mut first = true;
+    let mut next_poll = last_tick;
+    loop {
+        let due = next.min(next_poll);
+        let wait = due.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(wait) {
+            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Cmd::SetDevices { src, a, b }) => {
+                worker.set_devices(src, a, b);
+                next = Instant::now();
+            }
+            Ok(Cmd::SetManageDefault(on)) => {
+                worker.manage_default = on;
+                next = Instant::now();
+            }
+            Ok(Cmd::Wake) => next = next.min(last_tick + WAKE_GAP),
+            Err(RecvTimeoutError::Timeout) => {
+                let now = Instant::now();
+                if now >= next_poll {
+                    next_poll = now + VOLUME_POLL;
+                    let _ = catch_unwind(AssertUnwindSafe(|| worker.poll_volume()));
+                }
+                if now < next {
+                    continue;
+                }
+                if let Err(p) = catch_unwind(AssertUnwindSafe(|| worker.tick())) {
+                    // A bug or a driver surprise must not kill the process; report it
+                    // and start from a clean slate on the next pass.
+                    let text = panic_text(p.as_ref());
+                    let _ = catch_unwind(AssertUnwindSafe(|| worker.mark_internal_error(&text)));
+                }
+                last_tick = Instant::now();
+                next = last_tick + RESCAN;
+                if first {
+                    first = false;
+                    let _ = ready.send(());
+                }
+            }
+        }
+    }
+    // Streams are dropped and the default device is restored before COM goes away.
+    let _ = catch_unwind(AssertUnwindSafe(|| worker.shutdown()));
+    drop(worker);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn needles_match_case_insensitively_on_substrings() {
+        assert!(name_matches("Kulaklık (EarPods)", "earpods"));
+        assert!(name_matches("Realtek Digital Output (Realtek(R) Audio)", "Realtek Digital Output"));
+        assert!(!name_matches("Kulaklık (EarPods)", "Phonak"));
+    }
+
+    #[test]
+    fn empty_needle_matches_nothing() {
+        assert!(!name_matches("Kulaklık (EarPods)", ""));
+        assert!(!name_matches("Kulaklık (EarPods)", "   "));
+    }
+
+    #[test]
+    fn hands_free_endpoint_only_when_asked_for() {
+        let hf = "Hands-Free AG Audio (L-Phonak)";
+        assert!(!name_matches(hf, "Phonak"));
+        assert!(name_matches(hf, "Hands-Free"));
+        assert!(name_matches("Kulaklıklar (L-Phonak işitme cihazı)", "Phonak"));
+    }
+
+    #[test]
+    fn device_state_text_is_turkish() {
+        assert_eq!(DeviceState::Playing.to_string(), "çalıyor");
+        assert_eq!(DeviceState::Missing.to_string(), "bağlı değil");
+        assert_eq!(DeviceState::Error("x".into()).to_string(), "hata: x");
+    }
+
+    #[test]
+    fn config_from_settings_carries_devices_and_calibration() {
+        let s = Settings { offset_ms: 150, a: "USB".into(), b: "".into(), manage_default_device: true, ..Settings::default() };
+        let c = SessionConfig::from(&s);
+        assert_eq!((c.a.as_str(), c.b.as_str()), ("USB", ""));
+        assert!(c.manage_default_device);
+        assert_eq!(c.initial.unwrap().offset_ms, 150);
+    }
+
+    #[test]
+    fn session_without_any_devices_starts_reports_and_stops() {
+        // Needles that match nothing: the session must still start, report the
+        // sink as not playing and A/B as missing, and stop cleanly (also on CI
+        // machines without audio hardware).
+        let s = Session::start(SessionConfig {
+            src: "zz-no-such-sink".into(),
+            a: "zz-no-such-a".into(),
+            b: "zz-no-such-b".into(),
+            manage_default_device: false,
+            initial: None,
+        });
+        let st = s.status();
+        assert_ne!(st.sink.state, DeviceState::Playing);
+        assert_eq!(st.a.state, DeviceState::Missing);
+        assert_eq!(st.b.state, DeviceState::Missing);
+        assert!(!s.ctl().is_active(0) && !s.ctl().is_active(1));
+        s.stop();
+    }
+}
