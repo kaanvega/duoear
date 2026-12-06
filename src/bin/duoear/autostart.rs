@@ -42,9 +42,17 @@ mod imp {
     }
 
     pub fn set_enabled_as(name: &str, on: bool) -> Result<(), String> {
-        let key = RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_READ)
-            .map_err(|e| format!("kayıt defteri açılamadı: {e}"))?;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        // The Run key is missing on a fresh profile until something creates it.
+        let key = if on {
+            hkcu.create_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_READ).map(|(k, _)| k)
+        } else {
+            match hkcu.open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_READ) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                other => other,
+            }
+        }
+        .map_err(|e| format!("kayıt defteri açılamadı: {e}"))?;
         if on {
             key.set_value(name, &command_for(&exe()?)).map_err(|e| format!("kayıt defterine yazılamadı: {e}"))
         } else {
