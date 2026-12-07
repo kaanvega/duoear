@@ -4,8 +4,9 @@
 use duoear::{DeviceState, DeviceStatus, Settings, Status};
 use serde_json::{json, Value};
 
-/// Delay range offered by the GUI, in ms (negative: the hearing aid waits).
-pub const OFFSET_MIN: i32 = -100;
+/// Delay range offered by the GUI, in ms. Symmetric: positive delays the right
+/// ear (output A), negative delays the left ear (output B).
+pub const OFFSET_MIN: i32 = -500;
 pub const OFFSET_MAX: i32 = 500;
 /// Volume range in percent.
 pub const VOL_MAX: i32 = 200;
@@ -43,10 +44,15 @@ pub const IDX_RIGHT: usize = 0;
 pub const IDX_LEFT: usize = 1;
 
 /// One message from the UI (`window.ipc.postMessage`), parsed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// The page finished loading; answer with a state push.
     Ready,
+    /// The page wants the list of output devices.
+    Devices,
+    /// Put the output device `name` (a full device name) in the ear with
+    /// backend index `idx`.
+    Device { idx: usize, name: String },
     /// Delay in ms, already clamped.
     Offset(i32),
     /// Volume in percent, already clamped, for the output with backend index `idx`
@@ -77,11 +83,24 @@ fn parse_int(v: &str) -> Option<i32> {
 
 /// Parses the UI's plain-string messages (`offset:120`, `vol:L:80`, `power:1`,
 /// `win:min`, ...). Anything malformed (unknown word, missing or extra field,
-/// non-numeric value, flag other than 0/1) gives `None`; numbers are clamped.
+/// non-numeric value, flag other than 0/1, empty device name) gives `None`;
+/// numbers are clamped.
 pub fn parse_command(msg: &str) -> Option<Command> {
+    // Device names can contain ':', so `dev:<L|R>:<name>` keeps its tail whole.
+    if let Some(rest) = msg.strip_prefix("dev:") {
+        let mut parts = rest.splitn(2, ':');
+        let idx = match parts.next()? {
+            "L" => IDX_LEFT,
+            "R" => IDX_RIGHT,
+            _ => return None,
+        };
+        let name = parts.next().filter(|n| !n.is_empty())?;
+        return Some(Command::Device { idx, name: name.to_string() });
+    }
     let parts: Vec<&str> = msg.split(':').collect();
     match parts.as_slice() {
         ["ready"] => Some(Command::Ready),
+        ["devices"] => Some(Command::Devices),
         ["offset", v] => Some(Command::Offset(clamp_offset(parse_int(v)?))),
         ["vol", "L", v] => Some(Command::Vol { idx: IDX_LEFT, percent: clamp_vol(parse_int(v)?) }),
         ["vol", "R", v] => Some(Command::Vol { idx: IDX_RIGHT, percent: clamp_vol(parse_int(v)?) }),
@@ -111,8 +130,92 @@ fn device_state_word(needle: &str, status: Option<&DeviceStatus>) -> &'static st
     }
 }
 
+/// Lower case with Turkish `I`/`İ` handling (`I` -> `ı`, `İ` -> `i`).
+fn lower_tr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            'I' => out.push('ı'),
+            'İ' => out.push('i'),
+            c => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
+/// Description words that say nothing about which device it is.
+const GENERIC_WORDS: [&str; 9] =
+    ["kulaklık", "kulaklıklar", "hoparlör", "hoparlörler", "headphones", "headphone", "headset", "speakers", "speaker"];
+
+fn is_generic(description: &str) -> bool {
+    GENERIC_WORDS.contains(&lower_tr(description.trim()).as_str())
+}
+
+/// A short display name for a device name. Windows names look like
+/// `<description> (<device>)`; when the description is a generic word
+/// ("Kulaklık", "Speakers", ...) the device part is the better name, else the
+/// description is. A name without parentheses is returned trimmed.
+pub fn short_label(name: &str) -> String {
+    let name = name.trim();
+    let Some(open) = name.find('(') else {
+        return name.to_string();
+    };
+    let description = name[..open].trim();
+    // The text inside the outer parentheses; nested pairs stay in it.
+    let rest = &name[open + 1..];
+    let mut depth = 1;
+    let mut end = rest.len();
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = i;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let inner = rest[..end].trim();
+    if description.is_empty() || (is_generic(description) && !inner.is_empty()) {
+        if inner.is_empty() { name.to_string() } else { inner.to_string() }
+    } else {
+        description.to_string()
+    }
+}
+
 fn device_json(needle: &str, status: Option<&DeviceStatus>) -> Value {
-    json!({ "label": needle, "state": device_state_word(needle, status) })
+    let name = status.and_then(|d| d.name.as_deref());
+    json!({
+        "label": short_label(name.unwrap_or(needle)),
+        "name": name,
+        "state": device_state_word(needle, status),
+    })
+}
+
+/// The device list the UI shows: every output but the one the sink needle selects.
+pub fn picker_devices(devices: &[String], src_needle: &str) -> Vec<String> {
+    devices.iter().filter(|d| !duoear::session::name_matches(d, src_needle)).cloned().collect()
+}
+
+/// The new `(a, b)` needles after putting device `name` in the ear with backend
+/// index `idx` ([`IDX_RIGHT`] = a, [`IDX_LEFT`] = b). `None` when `name` is the
+/// sink's device (its output would feed back into its own input) or when
+/// nothing would change. When the other ear already uses `name`, it gets this
+/// ear's previous needle (the two ears swap).
+pub fn assign_ear(a: &str, b: &str, src: &str, idx: usize, name: &str) -> Option<(String, String)> {
+    if duoear::session::name_matches(name, src) {
+        return None;
+    }
+    let (mine, other) = if idx == IDX_RIGHT { (a, b) } else { (b, a) };
+    let new_other = if duoear::session::name_matches(name, other) { mine } else { other };
+    let (new_a, new_b) = if idx == IDX_RIGHT { (name, new_other) } else { (new_other, name) };
+    if (new_a, new_b) == (a, b) {
+        return None;
+    }
+    Some((new_a.to_string(), new_b.to_string()))
 }
 
 /// The object `window.duoear.state(...)` receives. `left` is output B (the
@@ -301,11 +404,14 @@ mod tests {
 
     #[test]
     fn offset_is_clamped_to_the_gui_range() {
-        assert_eq!(clamp_offset(-500), -100);
+        assert_eq!(clamp_offset(-900), -500);
+        assert_eq!(clamp_offset(-500), -500);
+        assert_eq!(clamp_offset(-120), -120, "either ear may be the slow one");
         assert_eq!(clamp_offset(900), 500);
         assert_eq!(clamp_offset(180), 180);
         assert_eq!(step_offset(498, 5), 500);
-        assert_eq!(step_offset(-98, -5), -100);
+        assert_eq!(step_offset(-498, -5), -500);
+        assert_eq!(step_offset(i32::MIN, -5), -500, "no overflow");
         assert_eq!(step_offset(i32::MAX, 5), 500, "no overflow");
         assert_eq!(step_offset(180, -1), 179);
     }
@@ -335,6 +441,22 @@ mod tests {
         assert_eq!(parse_command("win:drag"), Some(Command::WinDrag));
         assert_eq!(parse_command("win:min"), Some(Command::WinMin));
         assert_eq!(parse_command("win:close"), Some(Command::WinClose));
+        assert_eq!(parse_command("devices"), Some(Command::Devices));
+    }
+
+    #[test]
+    fn device_commands_parse_with_the_ear_index_and_the_whole_name() {
+        assert_eq!(parse_command("dev:L:Phonak"), Some(Command::Device { idx: 1, name: "Phonak".into() }));
+        assert_eq!(parse_command("dev:R:Kulaklık (EarPods)"), Some(Command::Device { idx: 0, name: "Kulaklık (EarPods)".into() }));
+        // A ':' inside the name belongs to the name.
+        assert_eq!(
+            parse_command("dev:L:Headset: Hands-Free AG: x"),
+            Some(Command::Device { idx: 1, name: "Headset: Hands-Free AG: x".into() })
+        );
+        assert_eq!(parse_command("dev:R::"), Some(Command::Device { idx: 0, name: ":".into() }));
+        for bad in ["dev", "dev:", "dev:L", "dev:L:", "dev:R:", "dev:X:Name", "dev:l:Name", "devices:1", "devices "] {
+            assert_eq!(parse_command(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
@@ -347,7 +469,7 @@ mod tests {
     #[test]
     fn command_numbers_are_clamped() {
         assert_eq!(parse_command("offset:9999"), Some(Command::Offset(500)));
-        assert_eq!(parse_command("offset:-9999"), Some(Command::Offset(-100)));
+        assert_eq!(parse_command("offset:-9999"), Some(Command::Offset(-500)));
         assert_eq!(parse_command("offset:99999999999999"), Some(Command::Offset(500)));
         assert_eq!(parse_command("vol:L:250"), Some(Command::Vol { idx: 1, percent: 200 }));
         assert_eq!(parse_command("vol:R:-4"), Some(Command::Vol { idx: 0, percent: 0 }));
@@ -383,6 +505,104 @@ mod tests {
 
         let mono = state_json(&Settings { mono: true, enabled: false, ..settings() }, true, false, None);
         assert_eq!((mono["stereo"].clone(), mono["power"].clone(), mono["busy"].clone()), (false.into(), false.into(), true.into()));
+    }
+
+    #[test]
+    fn state_carries_resolved_names_and_short_labels() {
+        let st = Status {
+            a: DeviceStatus { needle: "Wired".into(), name: Some("Kulaklık (EarPods)".into()), state: DeviceState::Playing },
+            b: DeviceStatus { needle: "Aid".into(), name: None, state: DeviceState::Missing },
+            ..session_status(
+                DeviceStatus { needle: "Sink".into(), name: Some("VG27AQE5A (NVIDIA High Definition Audio)".into()), state: DeviceState::Playing },
+                status("", DeviceState::Missing),
+                status("", DeviceState::Missing),
+            )
+        };
+        let v = state_json(&settings(), false, false, Some(&st));
+        assert_eq!(v["right"]["name"], "Kulaklık (EarPods)");
+        assert_eq!(v["right"]["label"], "EarPods");
+        assert_eq!(v["sink"]["name"], "VG27AQE5A (NVIDIA High Definition Audio)");
+        assert_eq!(v["sink"]["label"], "VG27AQE5A");
+        // Unresolved: no name, the needle is what there is to show.
+        assert_eq!(v["left"]["name"], Value::Null);
+        assert_eq!(v["left"]["label"], "Aid");
+        // No status at all (off): names are null, labels come from the needles.
+        let off = state_json(&settings(), false, false, None);
+        assert_eq!((off["right"]["name"].clone(), off["right"]["label"].clone()), (Value::Null, "Wired".into()));
+    }
+
+    #[test]
+    fn short_labels() {
+        for (name, want) in [
+            ("Kulaklık (EarPods)", "EarPods"),
+            ("Kulaklıklar (L-Phonak işitme cihazı)", "L-Phonak işitme cihazı"),
+            ("VG27AQE5A (NVIDIA High Definition Audio)", "VG27AQE5A"),
+            ("Hoparlör (Steam Streaming Speakers)", "Steam Streaming Speakers"),
+            ("Realtek Digital Output (Realtek(R) Audio)", "Realtek Digital Output"),
+            ("Headphones (Realtek(R) Audio)", "Realtek(R) Audio"),
+            ("KULAKLIK (X)", "X"),
+            ("HOPARLÖRLER (X)", "X"),
+            ("Speakers (USB DAC)", "USB DAC"),
+            ("Headset (Foo)", "Foo"),
+            ("Phonak", "Phonak"),
+            ("  Phonak  ", "Phonak"),
+            ("Kulaklık", "Kulaklık"),
+            ("", ""),
+        ] {
+            assert_eq!(short_label(name), want, "{name:?}");
+        }
+        // Nothing useful inside the parentheses: keep what there is.
+        assert_eq!(short_label("Kulaklık ()"), "Kulaklık");
+        assert_eq!(short_label("Kulaklık (EarPods"), "EarPods", "unbalanced");
+        assert_eq!(short_label("(Foo)"), "Foo");
+    }
+
+    #[test]
+    fn picker_list_hides_the_sink_device() {
+        let devices = names(&["Kulaklık (EarPods)", "Hoparlör (Steam Streaming Speakers)", "Phonak"]);
+        assert_eq!(picker_devices(&devices, "Steam Streaming"), names(&["Kulaklık (EarPods)", "Phonak"]));
+        assert_eq!(picker_devices(&devices, ""), devices, "no sink chosen: nothing hidden");
+        assert_eq!(picker_devices(&devices, "Yok böyle"), devices);
+        assert!(picker_devices(&[], "x").is_empty());
+    }
+
+    #[test]
+    fn assigning_a_device_to_an_ear() {
+        let pair = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        // Plain: a free device goes in the ear, the other ear stays.
+        assert_eq!(assign_ear("Wired", "Aid", "Sink", IDX_RIGHT, "Kulaklık (EarPods)"), pair("Kulaklık (EarPods)", "Aid"));
+        assert_eq!(assign_ear("Wired", "Aid", "Sink", IDX_LEFT, "Kulaklık (EarPods)"), pair("Wired", "Kulaklık (EarPods)"));
+        // An empty ear takes a device without touching the other one.
+        assert_eq!(assign_ear("Wired", "", "Sink", IDX_LEFT, "Phonak"), pair("Wired", "Phonak"));
+    }
+
+    #[test]
+    fn assigning_the_other_ears_device_swaps_the_ears() {
+        let pair = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        // The needle selects the device by substring, a full name is enough too.
+        assert_eq!(assign_ear("Wired", "Aid", "Sink", IDX_RIGHT, "Kulaklıklar (Aid X)"), pair("Kulaklıklar (Aid X)", "Wired"));
+        assert_eq!(assign_ear("Wired", "Aid", "Sink", IDX_LEFT, "Kulaklık (Wired)"), pair("Aid", "Kulaklık (Wired)"));
+        // The ear that gives up its device may have been empty: the other ear is then left empty.
+        assert_eq!(assign_ear("", "Aid", "Sink", IDX_RIGHT, "Phonak Aid"), pair("Phonak Aid", ""));
+    }
+
+    #[test]
+    fn the_sink_device_is_refused() {
+        assert_eq!(assign_ear("Wired", "Aid", "Steam", IDX_RIGHT, "Hoparlör (Steam Streaming Speakers)"), None);
+        assert_eq!(assign_ear("Wired", "Aid", "steam", IDX_LEFT, "Hoparlör (Steam Streaming Speakers)"), None);
+        // No sink chosen: nothing is refused.
+        assert!(assign_ear("Wired", "Aid", "", IDX_LEFT, "Hoparlör (Steam Streaming Speakers)").is_some());
+    }
+
+    #[test]
+    fn assigning_what_is_already_there_changes_nothing() {
+        assert_eq!(assign_ear("Kulaklık (EarPods)", "Aid", "Sink", IDX_RIGHT, "Kulaklık (EarPods)"), None);
+        assert_eq!(assign_ear("Wired", "Phonak", "Sink", IDX_LEFT, "Phonak"), None);
+        // A needle that only selects the device is made exact, which is a change.
+        assert_eq!(
+            assign_ear("earpods", "Aid", "Sink", IDX_RIGHT, "Kulaklık (EarPods)"),
+            Some(("Kulaklık (EarPods)".to_string(), "Aid".to_string()))
+        );
     }
 
     #[test]

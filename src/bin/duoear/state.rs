@@ -17,6 +17,15 @@ use std::time::{Duration, Instant};
 /// How long after the last change settings are written to disk.
 const SAVE_DELAY: Duration = Duration::from_millis(1000);
 
+/// "left" or "right", for log lines about a backend ear index.
+fn ear_word(idx: usize) -> &'static str {
+    if idx == model::IDX_LEFT {
+        "left"
+    } else {
+        "right"
+    }
+}
+
 /// Wakes the UI event loop (from any thread) so it looks at the shared state.
 pub type Waker = Box<dyn Fn() + Send + Sync>;
 
@@ -325,6 +334,26 @@ impl Shared {
         }
         log::event(&format!("devices: sink={src:?} right={a:?} left={b:?}"));
         self.set_devices(src, a, b);
+    }
+
+    /// The UI put the output device `name` in the ear with backend index `idx`.
+    /// The other ear takes over this ear's device when `name` was its device
+    /// (a swap); the sink's device is refused. Logs what it did or why not.
+    pub fn assign_ear(&self, idx: usize, name: String) {
+        let (src, a, b) = {
+            let c = self.lock();
+            (c.settings.src.clone(), c.settings.a.clone(), c.settings.b.clone())
+        };
+        match model::assign_ear(&a, &b, &src, idx, &name) {
+            Some((new_a, new_b)) => {
+                log::event(&format!("ui: ear {} -> {name:?}: right={new_a:?} left={new_b:?}", ear_word(idx)));
+                self.set_devices(src, new_a, new_b);
+            }
+            None if duoear::session::name_matches(&name, &src) => {
+                log::event(&format!("ui: {name:?} for {} ear refused: it is the audio source", ear_word(idx)));
+            }
+            None => log::event(&format!("ui: {name:?} is already in the {} ear", ear_word(idx))),
+        }
     }
 
     pub fn set_manage_default(&self, on: bool) {

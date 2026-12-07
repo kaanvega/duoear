@@ -50,6 +50,8 @@ enum UserEvent {
     Wake,
     /// The page sent `ready`.
     UiReady,
+    /// The page sent `devices`: it wants the list of output devices.
+    DevicesRequested,
     /// The page's close button.
     CloseButton,
 }
@@ -130,6 +132,10 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         ui_ready: false,
         force_push: false,
         last_state: None,
+        devices_wanted: false,
+        force_devices: false,
+        picker_from: None,
+        last_picker: None,
         visible: false,
         running: false,
         level_active: false,
@@ -182,6 +188,10 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::Ready => {
             let _ = proxy.send_event(UserEvent::UiReady);
         }
+        Command::Devices => {
+            let _ = proxy.send_event(UserEvent::DevicesRequested);
+        }
+        Command::Device { idx, name } => shared.assign_ear(idx, name),
         Command::Offset(ms) => {
             shared.set_offset(ms);
         }
@@ -221,6 +231,15 @@ struct App {
     force_push: bool,
     /// The state JSON last pushed to the page.
     last_state: Option<String>,
+    /// The page asked for the device list; it is kept up to date from then on.
+    devices_wanted: bool,
+    /// Push the device list even if it did not change (after a `devices` request).
+    force_devices: bool,
+    /// What the last device list was built from: the listed devices and the
+    /// sink needle. The list is only rebuilt when these change.
+    picker_from: Option<(Vec<String>, String)>,
+    /// The device list last pushed to the page.
+    last_picker: Option<Vec<String>>,
     /// Window shown and not minimised (what `Core::window_visible` mirrors).
     visible: bool,
     /// A session exists (as of the last pump).
@@ -248,6 +267,12 @@ impl App {
                 log::event("ui ready");
                 self.ui_ready = true;
                 self.force_push = true;
+                self.pump();
+            }
+            Event::UserEvent(UserEvent::DevicesRequested) => {
+                self.devices_wanted = true;
+                self.force_devices = true;
+                self.shared.refresh_devices();
                 self.pump();
             }
             Event::UserEvent(UserEvent::CloseButton)
@@ -353,6 +378,7 @@ impl App {
             (c.settings.clone(), c.busy, c.tick, c.status.clone(), c.devices.clone(), c.autostart)
         };
         self.running = status.is_some();
+        self.push_devices(devices.as_deref(), &settings.src);
         if let Some(tray) = &mut self.tray {
             tray.sync(&TrayView {
                 enabled: settings.enabled,
@@ -391,6 +417,29 @@ impl App {
                 None => {}
             }
         }
+    }
+
+    /// Pushes the output device list to the page once it asked for it, when it
+    /// differs from the one the page has and once after each request. Cheap
+    /// when nothing changed: the list is rebuilt only if the listed devices or
+    /// the sink needle changed. Waits while no list has been read yet.
+    fn push_devices(&mut self, devices: Option<&[String]>, src: &str) {
+        if !self.ui_ready || !self.devices_wanted {
+            return;
+        }
+        let Some(devices) = devices else { return };
+        let same_inputs = self.picker_from.as_ref().is_some_and(|(d, s)| d.as_slice() == devices && s == src);
+        if same_inputs && !self.force_devices {
+            return;
+        }
+        let picker = model::picker_devices(devices, src);
+        if self.force_devices || self.last_picker.as_ref() != Some(&picker) {
+            let json = serde_json::to_string(&picker).unwrap_or_else(|_| "[]".to_string());
+            self.eval(&format!("window.duoear&&window.duoear.devices({json})"));
+            self.last_picker = Some(picker);
+        }
+        self.force_devices = false;
+        self.picker_from = Some((devices.to_vec(), src.to_string()));
     }
 
     /// How long the loop may sleep before the pump has to run again.
