@@ -1,0 +1,1131 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>DuoEar · DE-1</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --green: #3bd16f; --blue: #2d8cff; --orange: #ff7a2a; --white: #ececf0; --amber: #ffb020; }
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; overflow: clip; background: transparent; }   /* clip: not scrollable at all, not even by script or focus */
+  body { display: flex; align-items: center; justify-content: center;
+    font-family: 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', Menlo, monospace; -webkit-font-smoothing: antialiased; }
+  html.preview body { background: radial-gradient(120% 80% at 50% 16%, #1d1d21 0%, #09090b 60%, #050506 100%); }
+  button { font: inherit; }
+  :focus-visible { outline: 1.5px solid var(--mc, #fff); outline-offset: 3px; }
+
+  /* ---------- body ---------- */
+  /* The body is 676 px high: 660 + 16 for the profile bar (28 px + 12 margin instead of the 12 px + 12 margin status row).
+     When this is ported, the real window must grow by the same 16 px. */
+  .app { --mc: var(--green); --lv: 0; position: relative; flex: none; width: 380px; height: 676px; border-radius: 30px; padding: 20px 24px 18px; user-select: none; color: #63636b; overflow: clip;   /* nothing may stick out of the device, so it adds no scrollable overflow */
+    background: linear-gradient(172deg, #242428 0%, #17171a 40%, #0e0e10 100%);
+    box-shadow: 0 10px 18px rgba(0,0,0,.55), 0 2px 5px rgba(0,0,0,.5), 0 0 0 1px #000,
+      inset 0 1px 0 rgba(255,255,255,.17), inset 1px 0 0 rgba(255,255,255,.05), inset -1px 0 0 rgba(0,0,0,.4), inset 0 -2px 4px rgba(0,0,0,.75);
+    display: flex; flex-direction: column; align-items: center; }
+  .app::before { content: ''; position: absolute; inset: 0; border-radius: 30px; pointer-events: none; opacity: .5; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .35 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+  /* ---------- top strip ---------- */
+  .top { position: relative; width: 100%; height: 32px; display: flex; align-items: center; justify-content: space-between; }
+  .brand { font-size: 15px; font-weight: 700; letter-spacing: .01em; color: #dcdce0; text-shadow: 0 1px 0 rgba(0,0,0,.9); }
+  .brand span { font-size: 8px; letter-spacing: .24em; color: #5a5a62; margin-left: 9px; vertical-align: 2px; }
+  .tr { display: flex; align-items: center; gap: 10px; }
+  .slide { display: flex; align-items: center; gap: 8px; margin-right: 4px; padding: 4px 0; border: 0; background: none; cursor: pointer; font-size: 8.5px; font-weight: 700; letter-spacing: .2em; color: #63636b; }
+  .slot { position: relative; width: 46px; height: 22px; border-radius: 11px; background: #050506; box-shadow: inset 0 2px 4px #000, 0 1px 0 rgba(255,255,255,.11); }
+  .slot::before { content: ''; position: absolute; left: 8px; top: 8.5px; width: 5px; height: 5px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 7px var(--orange); opacity: 0; transition: opacity .2s; }
+  .nub { position: absolute; top: 2px; left: 2px; width: 20px; height: 18px; border-radius: 9px; background: linear-gradient(#ededf0, #a4a4ab); box-shadow: 0 1px 2px rgba(0,0,0,.7), inset 0 1px 0 #fff; transition: left .18s cubic-bezier(.3,1.5,.5,1); }
+  .slide.on .nub { left: 24px; } .slide.on .slot::before { opacity: 1; }
+  .win { position: relative; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: #09090a; box-shadow: inset 0 1px 2px #000, 0 1px 0 rgba(255,255,255,.1); cursor: pointer; }
+  .win::after { content: ''; position: absolute; inset: 6px; opacity: .6; transition: opacity .15s; }
+  #min::after { inset: 10px 6px; border-radius: 1px; background: #a6a6ae; }
+  #cls::after { background: linear-gradient(45deg, transparent 42%, #a6a6ae 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, #a6a6ae 42% 58%, transparent 58%); }
+  .tr:hover .win::after, .win:focus-visible::after { opacity: 1; }
+
+  /* ---------- display ---------- */
+  .glass { position: relative; flex: none; width: 100%; height: 164px; margin-top: 11px; border-radius: 12px; background: #000; overflow: hidden; transition: height .45s var(--ease);
+    box-shadow: inset 0 0 0 1px #000, inset 0 0 0 2px rgba(255,255,255,.035), inset 0 6px 16px #000, 0 1px 0 rgba(255,255,255,.11), 0 -1px 0 rgba(0,0,0,.9), 0 0 0 3px #0b0b0c; }
+  .glass > canvas { display: block; width: 100%; height: 164px; transition: opacity .2s .3s; }
+  .glass::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(116deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.02) 22%, rgba(255,255,255,0) 36%); }
+
+  /* ---------- dial ---------- */
+  .stage { position: relative; flex: none; width: 288px; height: 288px; margin-top: 11px; clip-path: inset(-16px -20px);
+    /* clip-path only hides; overflow: clip also removes the ring canvas (and shadows) from the scrollable overflow. The margin lets the ring and the knob shadow show, and shrinks to 0 in setup mode. */
+    overflow: clip; overflow-clip-margin: 20px;
+    transition: height .45s var(--ease), margin-top .45s var(--ease), clip-path .45s var(--ease), overflow-clip-margin .45s var(--ease), opacity .2s .3s, visibility 0s .3s; }
+  .groove { position: absolute; inset: 20px; border-radius: 50%; background: radial-gradient(circle, #000 62%, #060607 100%);
+    box-shadow: inset 0 6px 14px #000, inset 0 -1px 0 rgba(255,255,255,.05), 0 1px 0 rgba(255,255,255,.12), 0 -1px 0 rgba(0,0,0,.9); }
+  #ring { position: absolute; left: -16px; top: -16px; width: 320px; height: 320px; pointer-events: none; }
+  .knob { position: absolute; inset: 46px; border-radius: 50%; cursor: grab; touch-action: none;
+    box-shadow: 0 26px 32px rgba(0,0,0,.85), 0 9px 12px rgba(0,0,0,.6), 0 0 0 1px #000; }
+  .knob.grab { cursor: grabbing; }
+  .knob > * { position: absolute; border-radius: 50%; pointer-events: none; }
+  /* Only the knurl pattern and the marker turn. Light and shadow stay where the lamp is. */
+  .grip { inset: 0; background: repeating-conic-gradient(#4a4a50 0 1.25deg, #101012 1.25deg 2.5deg); }
+  .gripLight { inset: 0; background: conic-gradient(from 0deg, rgba(255,255,255,.36) 0deg, rgba(255,255,255,.06) 52deg, rgba(0,0,0,.42) 118deg, rgba(0,0,0,.64) 180deg, rgba(0,0,0,.42) 242deg, rgba(255,255,255,.06) 308deg, rgba(255,255,255,.36) 360deg);
+    box-shadow: inset 0 1.5px 1px rgba(255,255,255,.28), inset 0 -3px 5px rgba(0,0,0,.85); }
+  .bevel { inset: 11px; background: linear-gradient(172deg, #70707a 0%, #2c2c30 42%, #0b0b0c 100%); box-shadow: 0 1px 2px rgba(0,0,0,.7); }
+  /* Lathe-turned face: a tight bright wedge toward the lamp, a dimmer one opposite, dark at the sides. */
+  .cap { inset: 14px; background:
+      radial-gradient(circle at 50% -14%, rgba(255,255,255,.13), rgba(255,255,255,0) 52%),
+      repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,.022) 0 1px, rgba(0,0,0,0) 1px 4px),
+      conic-gradient(from 0deg, #6c6c75 0deg, #3c3c42 15deg, #1b1b1e 56deg, #131315 118deg, #2b2b30 160deg, #474750 180deg, #2b2b30 200deg, #131315 242deg, #1b1b1e 304deg, #3c3c42 345deg, #6c6c75 360deg);
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.24), inset 0 -7px 14px rgba(0,0,0,.5); }
+  /* A shallow finger dish: shadowed under its upper rim, catching light at the bottom. */
+  .dish { inset: 46px; background: radial-gradient(circle at 50% 120%, #3c3c42 0%, #1d1d20 46%, #0e0e10 100%);
+    box-shadow: inset 0 5px 9px rgba(0,0,0,.78), inset 0 -1px 1px rgba(255,255,255,.1), 0 1px 0 rgba(255,255,255,.17), 0 -1px 0 rgba(0,0,0,.65); }
+  .rot { inset: 0; }
+  .mark { position: absolute; left: 50%; top: 19px; width: 3px; height: 22px; margin-left: -1.5px; border-radius: 2px; background: var(--mc);
+    box-shadow: 0 0 calc(5px + var(--lv) * 16px) var(--mc), 0 0 0 1px rgba(0,0,0,.55); transition: background .25s; }
+  .grip.anim, .rot.anim { transition: transform .45s cubic-bezier(.2,1.3,.35,1); }
+  @keyframes nope { 0%, 100% { rotate: 0deg; } 22% { rotate: 3.2deg; } 55% { rotate: -2.4deg; } 82% { rotate: 1deg; } }
+  .knob.nope .grip, .knob.nope .rot { animation: nope .34s ease-out; }
+
+  /* ---------- keys ---------- */
+  .padwrap { position: relative; flex: none; width: 100%; height: 80px; margin-top: 10px; }
+  .pad { position: absolute; left: 0; top: 0; width: 100%; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); transition: opacity .2s .3s, visibility 0s .3s; }
+  .k { display: flex; flex-direction: column; align-items: center; }
+  .pip { width: 4px; height: 4px; margin-bottom: 6px; border-radius: 50%; background: #242427; box-shadow: inset 0 1px 1px rgba(0,0,0,.7); transition: background .15s, box-shadow .15s; }
+  .k.act .pip, .k.down .pip { background: var(--c); box-shadow: 0 0 8px var(--c); }
+  .well { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: #040405; box-shadow: inset 0 3px 6px #000, 0 1px 0 rgba(255,255,255,.1), 0 -1px 0 rgba(0,0,0,.8); }
+  .rk { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #2b2b30;
+    background: radial-gradient(circle at 50% 20%, #efeff2 0%, #d3d3d8 46%, #adadb4 100%);
+    box-shadow: 0 3px 0 #74747b, 0 6px 7px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -3px 4px rgba(0,0,0,.14);
+    transform: translateY(-2px); transition: transform .06s, box-shadow .06s; }
+  .rk svg { pointer-events: none; }
+  .rk:active, .k.down .rk { transform: translateY(1px); box-shadow: 0 0 0 #74747b, 0 2px 3px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.8), inset 0 -2px 4px rgba(0,0,0,.22); }
+  #tik { color: #e2530d; }
+  .t { margin-top: 8px; font-size: 7.5px; line-height: 10px; font-weight: 700; letter-spacing: .14em; color: #63636b; transition: color .15s; }
+  .k.act .t, .k.down .t { color: #e4e4e8; }
+
+  /* ---------- profile bar (replaces the old bottom row) ---------- */
+  .pbar { position: relative; flex: none; width: 100%; height: 28px; margin-top: 12px; padding: 0 12px; border: 0; border-radius: 9px; overflow: hidden; cursor: pointer;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 8px; color: #55555d; text-align: left;
+    background: linear-gradient(#030304, #08080a);
+    box-shadow: inset 0 2px 4px #000, inset 0 0 0 1px rgba(255,255,255,.03), 0 1px 0 rgba(255,255,255,.11), 0 -1px 0 rgba(0,0,0,.85);
+    transition: height .45s var(--ease), margin-top .45s var(--ease), opacity .2s .3s, visibility 0s .3s, background .15s, box-shadow .15s; }
+  .pbar:hover { background: linear-gradient(#0b0b0d, #111114);
+    box-shadow: inset 0 2px 4px #000, inset 0 0 0 1px rgba(236,236,240,.13), 0 1px 0 rgba(255,255,255,.17), 0 -1px 0 rgba(0,0,0,.85); }
+  .pbar:active { background: #020203; box-shadow: inset 0 3px 6px #000, inset 0 0 0 1px rgba(236,236,240,.08), 0 1px 0 rgba(255,255,255,.08), 0 -1px 0 rgba(0,0,0,.85); }
+  .pbar:focus-visible { outline-offset: 2px; }
+  .c { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 7px; font-weight: 700; letter-spacing: .16em; color: #55555d; }
+  .c > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c.r { justify-content: flex-end; }
+  .c i { flex: none; width: 4px; height: 4px; border-radius: 50%; background: #2a2a2e; transition: background .2s, box-shadow .2s; }
+  .c.on i { background: var(--c); box-shadow: 0 0 6px var(--c); }
+  .c.bad { color: #9a7a3a; } .c.bad i { background: var(--amber); box-shadow: 0 0 6px var(--amber); animation: blink 1s steps(2, jump-none) infinite; }
+  .pc { display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1; }
+  .pc .pcap { font-size: 5.5px; font-weight: 700; letter-spacing: .24em; color: #4a4a52; }
+  .pc .nm { display: flex; align-items: center; gap: 5px; max-width: 92px; font-size: 9px; font-weight: 700; letter-spacing: .12em; color: #ececf0; transition: color .15s; }
+  .pc .pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chev { flex: none; color: #7a7a82; transition: color .15s, transform .15s; }
+  .pbar:hover .chev { color: #d4d4d9; transform: translateY(1px); }
+  .pbar:active .pc { transform: translateY(1px); }
+  .app.off .pn { color: #8a8a92; }
+  @keyframes blink { from { opacity: 1; } to { opacity: .25; } }
+
+  .app.off #keys .pip { background: #242427 !important; box-shadow: inset 0 1px 1px rgba(0,0,0,.7) !important; }
+  .app.off .mark { background: #37373c; box-shadow: 0 0 0 1px rgba(0,0,0,.55); }
+  .app.off .c i { background: #2a2a2e !important; box-shadow: none !important; animation: none; }
+  .app.off .c.bad { color: #55555d; }
+  .app.off #keys .t { color: #63636b !important; }
+  /* ---------- setup mode: the glass grows over the dial and the profile bar ---------- */
+  /* Heights, all summing to the same total in both modes (so nothing else moves): glass 164 + stage (11 + 288) + pad (10 + 80) + bar (12 + 28)
+     = 593 = glass 503 + pad (10 + 80). Inside the 503 px glass: profile row 44 + head 230 + list header 28 + list 5 x 34 = 170 + hint 31. */
+  .app { --ease: cubic-bezier(.4, 0, .2, 1); }
+  .app.notrans, .app.notrans * { transition: none !important; }
+  .app.setup .glass { height: 503px; }
+  .app.setup .glass > canvas { opacity: 0; transition: opacity .15s; }
+  .app.setup .stage { height: 0; margin-top: 0; opacity: 0; visibility: hidden; clip-path: inset(0 -20px); overflow-clip-margin: 0px;
+    transition: height .45s var(--ease), margin-top .45s var(--ease), clip-path .45s var(--ease), overflow-clip-margin .45s var(--ease), opacity .15s, visibility 0s .15s; }
+  .app.setup .pbar { height: 0; margin-top: 0; opacity: 0; visibility: hidden; transition: height .45s var(--ease), margin-top .45s var(--ease), opacity .15s, visibility 0s .15s; }
+  .app.setup #keys { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  #skeys { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .app.setup #skeys { opacity: 1; visibility: visible; transition: opacity .2s .3s, visibility 0s .3s; }
+
+  /* top strip: the power switch gives way to a caption */
+  .swp { display: grid; justify-items: end; align-items: center; }
+  .swp > * { grid-area: 1 / 1; }
+  .slide { transition: opacity .2s .25s, visibility 0s .25s; }
+  .app.setup .slide { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .setcap { margin-right: 4px; font-size: 8.5px; font-weight: 700; letter-spacing: .2em; color: #8a8a92; opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .app.setup .setcap { opacity: 1; visibility: visible; transition: opacity .2s .3s, visibility 0s .3s; }
+
+  /* setup keys: same key component, plus unavailable and pulsing states */
+  .k.dis .rk { opacity: .3; cursor: default; pointer-events: none; }
+  .k.dis .t { color: #3e3e44; }
+  @keyframes pipPulse { 0%, 100% { box-shadow: 0 0 3px var(--c); transform: scale(1); } 50% { box-shadow: 0 0 11px 2px var(--c); transform: scale(1.5); } }
+  .k.pulse .pip { animation: pipPulse 1.1s ease-in-out infinite; }
+  .rk.nope { animation: nope .34s ease-out; }
+
+  /* the setup view fills the glass */
+  .sv { position: absolute; left: 0; top: 0; width: 100%; height: 503px; display: flex; flex-direction: column; color: #ececf0;
+    --ec: var(--blue); --ecr: 45,140,255; opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .app.setup .sv { opacity: 1; visibility: visible; transition: opacity .25s .25s, visibility 0s .25s; }
+  .sv.eR { --ec: var(--orange); --ecr: 255,122,42; }
+  .sv.e0 { --ec: var(--green); --ecr: 59,209,111; }
+
+  .sv-prof { flex: none; height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 14px; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .sv-cap { flex: none; font-size: 6.5px; font-weight: 700; letter-spacing: .18em; color: #55555d; }
+  .chips { position: relative; flex: 1; min-width: 0; display: flex; gap: 6px; padding: 7px 2px; margin: 0 -2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chips { --fl: 0px; --fr: 0px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); }
+  .chip { flex: none; display: flex; align-items: center; height: 22px; padding: 0 10px; border-radius: 11px; background: #0a0a0b; color: #7a7a82; cursor: pointer; white-space: nowrap;
+    font-size: 8px; font-weight: 700; letter-spacing: .14em; box-shadow: inset 0 1px 2px #000, 0 0 0 1px #212125; transition: color .15s, background .15s, box-shadow .15s; }
+  .chip:hover { color: #c8c8ce; }
+  .chip.sel { color: #ececf0; background: rgba(236,236,240,.1); box-shadow: inset 0 0 0 1px rgba(236,236,240,.45); }
+  .chip.sel:not(.ed) { cursor: text; }
+  .chip input { width: calc(var(--n, 4) * (1ch + .14em) + 2px); padding: 0; border: 0; outline: 0; background: none; color: #fff; caret-color: #fff; font: inherit; letter-spacing: inherit; user-select: text; }
+
+  .sv-head { position: relative; flex: none; height: 230px; background: radial-gradient(70% 62% at 50% 50%, rgba(255,255,255,.04), rgba(255,255,255,0)); }
+  .hd3 { position: absolute; inset: 0; }
+  .hd3 canvas { display: block; }
+  .lines { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .lines line { stroke-width: 1; stroke-linecap: round; opacity: 0; transition: opacity .25s; }
+  .lines circle { r: 2; opacity: 0; transition: opacity .25s; }
+  .lines .L { stroke: var(--blue); fill: var(--blue); } .lines .R { stroke: var(--orange); fill: var(--orange); }
+  .tag { position: absolute; top: 96px; max-width: 84px; padding: 6px 8px; border: 0; background: none; display: flex; flex-direction: column; gap: 3px; cursor: pointer;
+    opacity: .42; transition: opacity .2s; font: inherit; }
+  .tag.L { left: 4px; align-items: flex-start; text-align: left; --c: var(--blue); }
+  .tag.R { right: 4px; align-items: flex-end; text-align: right; --c: var(--orange); }
+  .tag:hover { opacity: .75; } .tag.act, .tag.lit { opacity: 1; }
+  .tag .tl { font-size: 8px; font-weight: 700; letter-spacing: .2em; color: var(--c); transition: text-shadow .2s; }
+  .tag.act .tl, .tag.lit .tl { text-shadow: 0 0 8px var(--c); }
+  .tag .tn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 8.5px; font-weight: 500; color: #ececf0; }
+  .tag .tn.none { font-size: 7px; font-weight: 700; letter-spacing: .12em; color: #55555d; }
+  .tag .tn.gone { color: #9a7a3a; }
+
+  .sv-hdr { flex: none; height: 28px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid rgba(255,255,255,.07);
+    font-size: 7.5px; font-weight: 700; letter-spacing: .12em; color: var(--ec); white-space: nowrap; overflow: hidden; transition: color .2s; }
+  .sv-hdr.warn { color: var(--amber); }
+
+  .sv-list { flex: none; height: 170px; margin: 0 6px; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
+  .sv-list::-webkit-scrollbar { width: 4px; }
+  .sv-list::-webkit-scrollbar-thumb { border-radius: 2px; background: rgba(236,236,240,.2); }
+  .row { position: relative; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; border-radius: 6px; cursor: pointer; }
+  .row::before { content: ''; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--rc, transparent); }
+  .row.inL { --rc: var(--blue); } .row.inR { --rc: var(--orange); }
+  .row:hover { background: rgba(236,236,240,.06); }
+  .sv-list.noear .row { cursor: default; }
+  .sv-list.kbd .row.kb { background: rgba(var(--ecr), .12); box-shadow: inset 0 0 0 1px rgba(var(--ecr), .32); }
+  .rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; line-height: 11px; font-weight: 500; color: rgba(236,236,240,.78); }
+  .row.inL .rn, .row.inR .rn { color: #fff; }
+  .rs { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 6.5px; line-height: 8px; font-weight: 700; letter-spacing: .12em; color: #5c5c64; }
+  .rs b { font-weight: 700; color: var(--amber); opacity: .85; }
+  .row.gone .rt { opacity: .5; }
+  .bd { flex: none; padding: 3px 6px; border-radius: 4px; font-size: 7px; line-height: 8px; font-weight: 700; letter-spacing: .14em; color: var(--bc); background: rgba(var(--bcr), .14); box-shadow: inset 0 0 0 1px rgba(var(--bcr), .5); }
+  .bd.L { --bc: var(--blue); --bcr: 45,140,255; } .bd.R { --bc: var(--orange); --bcr: 255,122,42; }
+  .empty { height: 100%; display: flex; align-items: center; padding: 0 12px; font-size: 9px; font-weight: 500; color: rgba(236,236,240,.6); }
+
+  .sv-hint { flex: none; height: 31px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid rgba(255,255,255,.07);
+    font-size: 6.5px; font-weight: 700; letter-spacing: .12em; color: rgba(236,236,240,.45); white-space: nowrap; overflow: hidden; }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="top">
+    <div class="brand">duoear<span>DE-1</span></div>
+    <div class="tr">
+      <div class="swp"><button class="slide on" id="pwr" role="switch" aria-checked="true" aria-label="DuoEar açık">GÜÇ<span class="slot"><span class="nub"></span></span></button><span class="setcap" aria-hidden="true">KURULUM</span></div>
+      <button class="win" id="min" aria-label="Küçült"></button>
+      <button class="win" id="cls" aria-label="Kapat"></button>
+    </div>
+  </div>
+  <div class="glass"><canvas id="oled" width="664" height="328"></canvas>
+    <!-- setup view: DOM on a black ground, shown instead of the canvas while the app is in setup mode -->
+    <div class="sv" id="sv">
+      <div class="sv-prof"><span class="sv-cap">PROFİL</span><div class="chips" id="chips"></div></div>
+      <div class="sv-head">
+        <div class="hd3" id="hd3"></div>
+        <svg class="lines" aria-hidden="true"><line class="L" id="lnL"/><circle class="L" id="dtL"/><line class="R" id="lnR"/><circle class="R" id="dtR"/></svg>
+        <button class="tag L" id="tagL" aria-label="Sol kulağı seç"><span class="tl">SOL</span><span class="tn" id="tnL"></span></button>
+        <button class="tag R" id="tagR" aria-label="Sağ kulağı seç"><span class="tl">SAĞ</span><span class="tn" id="tnR"></span></button>
+      </div>
+      <div class="sv-hdr" id="hdr"></div>
+      <div class="sv-list" id="list" role="listbox" aria-label="Çıkış cihazları"></div>
+      <div class="sv-hint">KAFAYI SÜRÜKLE: DÖNDÜR · KULAĞA TIKLA: SEÇ</div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="groove"></div>
+    <canvas id="ring" width="640" height="640"></canvas>
+    <div class="knob" id="dial" role="slider" tabindex="0">
+      <div class="grip" id="grip"></div><div class="gripLight"></div><div class="bevel"></div><div class="cap"></div><div class="dish"></div>
+      <div class="rot" id="rot"><div class="mark"></div></div>
+    </div>
+  </div>
+  <div class="padwrap">
+  <div class="pad" id="keys">
+    <div class="k" style="--c: var(--green)"><i class="pip"></i><span class="well"><button class="rk" data-m="gec" aria-label="Gecikme"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5.5v13M18 5.5v13M9.5 12h5.5M12.6 9.2l2.8 2.8-2.8 2.8"/></svg></button></span><span class="t">GECİKME</span></div>
+    <div class="k" style="--c: var(--blue)"><i class="pip"></i><span class="well"><button class="rk" data-m="sol" aria-label="Sol kulak sesi"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.8 5.5v13h7"/></svg></button></span><span class="t">SOL</span></div>
+    <div class="k" style="--c: var(--orange)"><i class="pip"></i><span class="well"><button class="rk" data-m="sag" aria-label="Sağ kulak sesi"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.4 18.5v-13h4.3a3.6 3.6 0 0 1 0 7.2H8.4M12.7 12.7l3.5 5.8"/></svg></button></span><span class="t">SAĞ</span></div>
+    <div class="k" style="--c: var(--white)"><i class="pip"></i><span class="well"><button class="rk" data-m="mod" aria-label="Kanal"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.3" cy="12" r="5.3"/><circle cx="14.7" cy="12" r="5.3"/></svg></button></span><span class="t">KANAL</span></div>
+    <div class="k" style="--c: var(--orange)"><i class="pip"></i><span class="well"><button class="rk" id="tik" aria-label="Test tıkı"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/><path d="M7.2 6.8a7.3 7.3 0 0 0 0 10.4M16.8 6.8a7.3 7.3 0 0 1 0 10.4"/></svg></button></span><span class="t">TIK</span></div>
+    <div class="k" style="--c: var(--white)"><i class="pip"></i><span class="well"><button class="rk" id="lock" aria-label="Ayarı kilitle"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.2" y="10.8" width="11.6" height="8" rx="1.8"/><path d="M9 10.8V8.2a3 3 0 0 1 6 0v2.6"/></svg></button></span><span class="t">KİLİT</span></div>
+  </div>
+  <div class="pad" id="skeys">
+    <div class="k" style="--c: var(--blue)"><i class="pip"></i><span class="well"><button class="rk" id="sk-sol" data-s="sol" aria-label="Sol kulağı seç"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.8 5.5v13h7"/></svg></button></span><span class="t">SOL</span></div>
+    <div class="k" style="--c: var(--orange)"><i class="pip"></i><span class="well"><button class="rk" id="sk-sag" data-s="sag" aria-label="Sağ kulağı seç"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.4 18.5v-13h4.3a3.6 3.6 0 0 1 0 7.2H8.4M12.7 12.7l3.5 5.8"/></svg></button></span><span class="t">SAĞ</span></div>
+    <div class="k" style="--c: var(--white)"><i class="pip"></i><span class="well"><button class="rk" id="sk-yeni" data-s="yeni" aria-label="Yeni profil"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button></span><span class="t">YENİ</span></div>
+    <div class="k" style="--c: var(--white)"><i class="pip"></i><span class="well"><button class="rk" id="sk-sil" data-s="sil" aria-label="Profili sil"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7.5h12M9.5 7.5V5.5h5v2M8 7.5l.8 11h6.4l.8-11M10.6 11v5M13.4 11v5"/></svg></button></span><span class="t">SİL</span></div>
+    <div class="k" style="--c: var(--white)"><i class="pip"></i><span class="well"><button class="rk" id="sk-vazgec" data-s="vazgec" aria-label="Vazgeç"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></span><span class="t">VAZGEÇ</span></div>
+    <div class="k" style="--c: var(--green)"><i class="pip"></i><span class="well"><button class="rk" id="sk-kaydet" data-s="kaydet" aria-label="Kaydet"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></button></span><span class="t">KAYDET</span></div>
+  </div>
+  </div>
+  <button class="pbar" id="pbar" aria-label="Profil: kurulumu aç">
+    <span class="c on" id="cL" style="--c: var(--blue)"><i></i><span id="cLt">SOL</span></span>
+    <span class="pc"><span class="pcap">PROFİL</span><span class="nm"><span class="pn" id="pn">—</span><svg class="chev" viewBox="0 0 8 5" width="8" height="5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg></span></span>
+    <span class="c r on" id="cR" style="--c: var(--orange)"><span id="cRt">SAĞ</span><i></i></span>
+  </button>
+</div>
+<script src="head3d.js"></script>
+<script>
+/* Bridge between this UI and the Rust host.
+
+UI -> host: window.ipc.postMessage(<string>). Plain strings, fields separated by ':'.
+  ready            UI finished loading; the host answers with a state push
+  offset:<int>     delay in ms, -500..500 (positive: the right ear waits; negative: the left ear waits; the ear that waits is the wired one, the other is the Bluetooth / hearing-aid one)
+  vol:L:<int>      left ear volume, percent 0..200
+  vol:R:<int>      right ear volume, percent 0..200
+  devices          ask for the list of output devices; the host answers with window.duoear.devices([...]) and keeps sending it while the list changes
+                   (a device plugged in or out, a Bluetooth link going up or down). The host never lists the audio source device.
+  profile:save:<json>
+                   {"profiles":[{"id":string|null,"name":string,"left":string|null,"right":string|null}, ...],"active":<index into that array>}
+                   The whole edited list (the host replaces its list with it; id null = a new profile, a missing id = a deleted one) and which of them
+                   becomes the active one. left / right are full device names. The host answers with a state push.
+                   A profile also owns the delay, the two volumes and the channel mode: the host stores them with the profile
+                   (a new one starts from the current values) and loads the active profile's values into the state when the active profile changes.
+                   The swap of two ears that want the same device is done by the UI before it saves.
+  stereo:<0|1>     1 = stereo, 0 = mono
+  power:<0|1>      DuoEar on/off
+  tick:<0|1>       test tick on/off
+  lock:<0|1>       lock the delay
+  win:drag         start dragging the window
+  win:min          minimise
+  win:close        close button (the host hides the window to the tray)
+  (dev:L / dev:R are gone: devices are chosen in the setup screen and travel inside profile:save.)
+
+host -> UI (the host evaluates these calls):
+  window.duoear.state(obj)   after `ready` and whenever anything in obj changed
+  window.duoear.level(v)     source peak level 0..1, about 60 times a second while the window is visible and DuoEar is on
+  window.duoear.devices(list)  array of { "name": string, "bt": true|false|null, "label": string }: the full output device name, whether the device is
+                             Bluetooth with its link up (true), Bluetooth with its link down (false) or not a Bluetooth device (null),
+                             and its short display name made by the host ("Phonak", "EarPods", "JBL Flip 4"; the setup screen's head tags show it in capitals;
+                             a missing or empty label falls back to the text inside the name's outer parentheses, or the whole name).
+                             Sent after `devices` and again when the list changes.
+
+state object:
+  { "power": bool, "busy": bool, "offset": int (-500..500), "volL": int, "volR": int, "stereo": bool, "tick": bool, "locked": bool,
+    "left":  { "label": string, "name": string|null, "state": "playing"|"missing"|"error"|"unused"|"idle" },
+    "right": { "label": string, "name": string|null, "state": same },
+    "sink":  { "label": string, "name": string|null, "state": same },
+    "error": string|null,
+    "profiles": [ { "id": string, "name": string, "left": string|null, "right": string|null } ],
+    "profile": string|null,   id of the active profile, null when there is none
+    "setup": bool }           true = there is no profile yet: the UI opens the setup screen by itself (first launch)
+  left / right = the devices in the left / right ear (either may be the Bluetooth one) of the active profile, sink = the output Windows plays into (the audio source).
+  "idle" = not running (off or still starting): show it as normal, never as a fault.
+  "label" is a short display name made by the host such as "Phonak" or "EarPods".
+  "name" is the resolved full device name, or null when unknown.
+*/
+const $ = (id) => document.getElementById(id);
+const TAU = Math.PI * 2, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const app = $('app'), knob = $('dial'), grip = $('grip'), rot = $('rot');
+const COL = { gec: '#3bd16f', sol: '#2d8cff', sag: '#ff7a2a', mod: '#ececf0' };
+const RGB = { gec: '59,209,111', sol: '45,140,255', sag: '255,122,42', mod: '236,236,240' };
+const AMBER = '255,176,32';
+const ui = { power: false, bootAt: performance.now(), locked: false, stereo: false, d: 0, vl: 100, vr: 100, tick: false, busy: false,
+  mode: 'gec', modeAt: -1e9, sweep: -1e9, nopeAt: -1e9,
+  left: { label: '', name: null, state: 'idle' }, right: { label: '', name: null, state: 'idle' }, sink: { label: '', name: null, state: 'idle' }, err: null,
+  profiles: [], profile: null,           // the host's profile list and the id of the active profile (null: none yet)
+  devs: null, btKnown: {},               // output devices from the host as { name, bt }, null until the first list arrives; btKnown: names that were seen as Bluetooth
+  openOnPush: false };                   // preview only: open the setup screen with the first state push
+const acc = { v: 0 };
+// One dial, four parameters. `per` is dial degrees per unit.
+const MODES = {
+  gec: { label: 'Gecikme', unit: 'milisaniye', min: -500, max: 500, per: 0.6, step: 1, get: () => ui.d, set: (v) => { const n = clamp(Math.round(v), -500, 500); if (n !== ui.d) { ui.d = n; send('offset:' + n); touch('offset'); } }, angle: () => ui.d * 0.6 },
+  sol: { label: 'Sol kulak sesi', unit: 'yüzde', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vl, set: (v) => { const n = Math.round(v); if (n !== ui.vl) { ui.vl = n; send('vol:L:' + n); touch('volL'); } }, angle: () => -135 + ui.vl * 1.35 },
+  sag: { label: 'Sağ kulak sesi', unit: 'yüzde', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vr, set: (v) => { const n = Math.round(v); if (n !== ui.vr) { ui.vr = n; send('vol:R:' + n); touch('volR'); } }, angle: () => -135 + ui.vr * 1.35 },
+  mod: { label: 'Kanal', unit: '', min: 0, max: 1, per: 90, step: 1, get: () => +ui.stereo, set: (v) => { const st = v >= 0.5; if (st !== ui.stereo) { ui.stereo = st; send('stereo:' + +st); touch('stereo'); } }, angle: () => (ui.stereo ? 45 : -45) },
+};
+
+// ---------- host link ----------
+const send = (msg) => { if (window.ipc) window.ipc.postMessage(msg); };
+const local = {};                       // field -> time of the last local change
+let pushed = null, reapplyTimer = 0;    // the last state object the host pushed
+function touch(field) {
+  local[field] = performance.now();
+  clearTimeout(reapplyTimer);
+  reapplyTimer = setTimeout(() => { if (pushed) apply(pushed, true); }, 450);   // the UI always ends up agreeing with the host
+}
+// An ear counts as absent when its device is missing, not selected, or in error. "idle" (off or starting) is normal.
+const isAbs = (e) => e.state === 'missing' || e.state === 'unused' || e.state === 'error';
+const WORD = { missing: 'BAĞLI DEĞİL', unused: 'SEÇİLMEDİ', error: 'HATA' };
+const lbl = (s) => { const t = String(s || '').toLocaleUpperCase('tr'); return t.length > 14 ? t.slice(0, 13) + '…' : t; };
+function apply(s, force) {
+  const now = performance.now(), ok = (f) => force || now - (local[f] ?? -1e9) >= 400;   // skip fields the user just changed
+  if (ok('power') && s.power != null) { const p = !!s.power; if (p && !ui.power) ui.bootAt = now; ui.power = p; }
+  if (ok('offset') && s.offset != null) ui.d = clamp(Math.round(s.offset), -500, 500);
+  if (ok('volL') && s.volL != null) ui.vl = clamp(Math.round(s.volL), 0, 200);
+  if (ok('volR') && s.volR != null) ui.vr = clamp(Math.round(s.volR), 0, 200);
+  if (ok('stereo') && s.stereo != null) ui.stereo = !!s.stereo;
+  if (ok('locked') && s.locked != null) ui.locked = !!s.locked;
+  if (ok('tick') && s.tick != null) ui.tick = !!s.tick;
+  if (s.busy != null) ui.busy = !!s.busy;
+  if (s.left) ui.left = s.left;
+  if (s.right) ui.right = s.right;
+  if (s.sink) ui.sink = s.sink;
+  if (Array.isArray(s.profiles)) ui.profiles = s.profiles.map((p) => ({ id: p.id ?? null, name: String(p.name ?? ''), left: p.left ?? null, right: p.right ?? null }));
+  if (s.profile !== undefined) ui.profile = s.profile;
+  ui.err = s.error ?? null;
+  if (s.setup === true) scheduleFirst();                          // no profile yet: first launch
+  if (ui.openOnPush) { ui.openOnPush = false; openSetup({ instant: true, first: s.setup === true }); }
+  sync();
+}
+// First launch: the setup screen opens by itself once the boot animation is over.
+function scheduleFirst() {
+  if (su.open || firstTimer || performance.now() - su.savedAt < 1500) return;
+  const wait = ui.power ? Math.max(0, ui.bootAt + 1150 - performance.now()) : 0;
+  firstTimer = setTimeout(() => { firstTimer = 0; if (!su.open && pushed && pushed.setup === true) openSetup({ first: true }); }, wait);
+}
+const lvl = { v: 0, t: -1e9 };
+window.duoear = {
+  state(s) { if (!s || typeof s !== 'object') return; pushed = s; apply(s, false); },
+  level(v) { lvl.v = Math.max(0, +v || 0); lvl.t = performance.now(); },
+  devices(list) {
+    ui.devs = Array.isArray(list) ? list.map((d) => (typeof d === 'string' ? { name: d, bt: null, label: '' } : { name: String(d.name), bt: d.bt == null ? null : !!d.bt, label: d.label == null ? '' : String(d.label).trim() })) : [];
+    for (const d of ui.devs) if (d.bt != null) ui.btKnown[d.name] = true;
+    refresh();                                                    // the setup list and head follow the device list while setup is open
+  },
+};
+
+// ---------- live level ----------
+// The display auto-ranges: `ref` is the loudest recent level. It jumps up at once and falls back with a time constant of about 3 s (floor 0.02).
+let NOW = 0, ref = 0.02, refAt = 0;
+const hist = [];
+function sample(now) {
+  const dt = refAt ? Math.max(0, now - refAt) / 1000 : 0; refAt = now;
+  let v = now - lvl.t < 120 ? lvl.v : 0;                          // a level older than 120 ms is silence
+  ref = Math.max(0.02, v, ref * Math.exp(-dt / 3));
+  v = Math.min(1, Math.pow(v / ref, 1.6));
+  const prev = hist.length ? hist[hist.length - 1].v : 0;
+  hist.push({ t: now, v: Math.max(v, prev * 0.8) });             // fast attack, short release
+  while (hist.length && now - hist[0].t > 1400) hist.shift();
+}
+// Signal level `ago` milliseconds in the past (0 = right now).
+function env(ago) { const t = NOW - ago; for (let i = hist.length - 1; i >= 0; i--) if (hist[i].t <= t) return hist[i].v; return 0; }
+
+// ---------- controls ----------
+function setMode(m) {
+  if (!ui.power || m === ui.mode) return;
+  ui.mode = m; ui.modeAt = performance.now(); sync(true);
+}
+function toggleLock() {
+  if (!ui.power) return; ui.locked = !ui.locked; send('lock:' + +ui.locked); touch('locked');
+  if (ui.locked) { ui.sweep = performance.now(); if (ui.mode !== 'gec') { ui.mode = 'gec'; ui.modeAt = performance.now(); } }
+  sync(true);
+}
+function toggleTick() { if (!ui.power) return; ui.tick = !ui.tick; send('tick:' + +ui.tick); touch('tick'); sync(); }
+function togglePower() {
+  ui.power = !ui.power; send('power:' + +ui.power); touch('power');
+  if (ui.power) ui.bootAt = performance.now(); else if (ui.tick) { ui.tick = false; touch('tick'); }
+  sync();
+}
+
+function nope() {
+  const now = performance.now(); if (now - ui.nopeAt < 380) return;
+  ui.nopeAt = now; knob.classList.remove('nope'); void knob.offsetWidth; knob.classList.add('nope');
+}
+function turn(dv, drag) {
+  if (!ui.power) return;
+  if (ui.mode === 'gec' && ui.locked) { nope(); return; }
+  const m = MODES[ui.mode], was = quant();
+  if (!drag) acc.v = m.get();
+  acc.v = clamp(acc.v + dv, m.min, m.max);
+  m.set(acc.v);
+  // The channel switch has two positions: it springs across, then needs a real turn back to flip again.
+  const flip = ui.mode === 'mod' && quant() !== was; if (flip) acc.v = +ui.stereo;
+  sync(flip);
+}
+function quant() { return ui.mode === 'gec' ? Math.round(ui.d / 5) : ui.mode === 'mod' ? +ui.stereo : Math.round((ui.mode === 'sol' ? ui.vl : ui.vr) / 5); }
+function sync(anim) {
+  const m = MODES[ui.mode], a = m.angle();
+  for (const el of [grip, rot]) { el.classList.toggle('anim', !!anim); el.style.transform = `rotate(${a}deg)`; }
+  app.classList.toggle('off', !ui.power);
+  app.style.setProperty('--mc', ui.mode === 'gec' && ui.locked ? COL.mod : COL[ui.mode]);
+  document.querySelectorAll('#keys .k').forEach((k) => {
+    const b = k.querySelector('.rk');
+    k.classList.toggle('act', b.dataset.m === ui.mode);
+    k.classList.toggle('down', (b.id === 'tik' && ui.tick) || (b.id === 'lock' && ui.locked));
+  });
+  const p = $('pwr'); p.classList.toggle('on', ui.power); p.setAttribute('aria-checked', String(ui.power));
+  const lA = isAbs(ui.left), rA = isAbs(ui.right);
+  $('cL').classList.toggle('on', !lA); $('cL').classList.toggle('bad', lA);
+  $('cR').classList.toggle('on', !rA); $('cR').classList.toggle('bad', rA);
+  $('cLt').textContent = lA ? `SOL · ${WORD[ui.left.state]}` : ui.left.label ? `SOL · ${lbl(ui.left.label)}` : 'SOL';
+  $('cRt').textContent = rA ? `SAĞ · ${WORD[ui.right.state]}` : ui.right.label ? `SAĞ · ${lbl(ui.right.label)}` : 'SAĞ';
+  const ap = ui.profiles.find((q) => q.id === ui.profile);
+  $('pn').textContent = ap ? ap.name : '—'; $('pbar').setAttribute('aria-label', `Profil: ${ap ? ap.name : 'yok'}. Kurulumu aç`);
+  knob.setAttribute('aria-label', m.label); knob.setAttribute('aria-valuemin', m.min); knob.setAttribute('aria-valuemax', m.max); knob.setAttribute('aria-valuenow', m.get());
+  knob.setAttribute('aria-valuetext', ui.mode === 'mod' ? (ui.stereo ? 'Stereo' : 'Mono') : `${m.get()} ${m.unit}`);
+}
+
+let last = null;
+const angAt = (e) => { const r = knob.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
+knob.addEventListener('pointerdown', (e) => { if (!ui.power) return; last = angAt(e); acc.v = MODES[ui.mode].get(); knob.setPointerCapture(e.pointerId); knob.classList.add('grab'); });
+knob.addEventListener('pointermove', (e) => {
+  if (last === null) return; const a = angAt(e); let da = a - last; if (da > 180) da -= 360; if (da < -180) da += 360; last = a;
+  turn(da / MODES[ui.mode].per, true);
+});
+knob.addEventListener('pointerup', () => { last = null; knob.classList.remove('grab'); });
+knob.addEventListener('pointercancel', () => { last = null; knob.classList.remove('grab'); });
+// Shift turns five steps at a time (the browser reports a shifted wheel as sideways scroll).
+knob.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  turn(((e.deltaY || e.deltaX) < 0 ? 1 : -1) * MODES[ui.mode].step * (e.shiftKey ? 5 : 1));
+}, { passive: false });
+$('min').addEventListener('click', () => send('win:min'));
+$('cls').addEventListener('click', () => send('win:close'));
+// Anywhere on the body that is not a control drags the window.
+app.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('button, .knob, .sv')) send('win:drag'); });
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+$('keys').addEventListener('click', (e) => { const b = e.target.closest('.rk'); if (!b) return; if (b.dataset.m) setMode(b.dataset.m); else if (b.id === 'tik') toggleTick(); else toggleLock(); });
+$('pwr').addEventListener('click', togglePower);
+// Arrow keys turn the dial, 1-4 pick the parameter, T ticks, L locks. While the setup screen is open the keys belong to it (setupKey).
+document.addEventListener('keydown', (e) => {
+  if (su.open) { setupKey(e); return; }
+  const k = e.key, mul = e.shiftKey ? 5 : 1; let used = true;
+  if (k === 'ArrowRight' || k === 'ArrowUp') turn(MODES[ui.mode].step * mul);
+  else if (k === 'ArrowLeft' || k === 'ArrowDown') turn(-MODES[ui.mode].step * mul);
+  else if (k.length === 1 && '1234'.includes(k)) setMode(['gec', 'sol', 'sag', 'mod'][+k - 1]);
+  else if (k === 't' || k === 'T') toggleTick();
+  else if (k === 'l' || k === 'L') toggleLock();
+  else used = false;
+  if (used) { e.preventDefault(); e.stopPropagation(); }
+});
+
+// ---------- profiles and setup ----------
+// A profile is { id, name, left, right } (left / right: full device name or null). Its delay, volumes and channel mode live in the host and
+// follow the profile. Setup edits a draft copy of the list: KAYDET sends the whole draft, VAZGEÇ drops it.
+const su = { open: false, first: false, guide: false, draft: [], sel: 0, ear: 'L', editing: false, rows: [], hi: 0, reveal: false, msg: '', msgUntil: 0, introHold: false, savedAt: -1e9 };
+const ROW = 34, LIST_H = 170, NAME_MAX = 10;
+let h3 = null, h3Timer = 0, introTimer = 0, msgTimer = 0, firstTimer = 0, headKey = '';   // h3: the Head3D instance while setup is open
+const anch = { L: null, R: null };                                                        // where each tag's line starts, in head-area px
+const cur = () => su.draft[su.sel];
+const complete = (p) => !!p && p.left != null && p.right != null;
+const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+// Name split: the text inside the outer parentheses is the main line (the whole name when there are none), the part before them the small line.
+function parts(n) {
+  const a = n.indexOf('('), z = n.lastIndexOf(')');
+  if (a >= 0 && z > a && n.slice(a + 1, z).trim()) return { main: n.slice(a + 1, z).trim(), pre: n.slice(0, a).trim().toLocaleUpperCase('tr') };
+  return { main: n, pre: '' };
+}
+const devOf = (n) => (ui.devs && ui.devs.find((d) => d.name === n)) || null;
+// Short capital label for a head tag: the host's label, else the text inside the name's outer parentheses (whole name if none). Unplugged devices have no list entry.
+const tagLabel = (n) => { const d = devOf(n); return ((d && d.label) || parts(n).main).toLocaleUpperCase('tr'); };
+const isOff = (n) => { if (n == null || !ui.devs) return false; const d = devOf(n); return !d || d.bt === false; };   // not in the list, or its Bluetooth link is down
+const emptyEar = (p) => (p.left == null ? 'L' : p.right == null ? 'R' : null);
+
+// ----- profile row -----
+function renderChips() {
+  const box = $('chips'); box.textContent = '';
+  su.draft.forEach((p, i) => {
+    const sel = i === su.sel, c = mk('div', 'chip' + (sel ? ' sel' : '') + (sel && su.editing ? ' ed' : ''));
+    c.dataset.i = i; c.setAttribute('role', 'button');
+    if (sel && su.editing) {
+      const inp = mk('input'); inp.type = 'text'; inp.maxLength = NAME_MAX; inp.value = p.name; inp.spellcheck = false; inp.autocomplete = 'off'; inp.setAttribute('aria-label', 'Profil adı');
+      const size = () => inp.style.setProperty('--n', Math.max(3, inp.value.length));
+      size();
+      inp.addEventListener('input', () => { const s = inp.selectionStart; inp.value = inp.value.toLocaleUpperCase('tr'); inp.setSelectionRange(s, s); size(); });
+      inp.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); endEdit(true, inp); } else if (e.key === 'Escape') { e.preventDefault(); endEdit(false, inp); }
+      });
+      inp.addEventListener('blur', () => endEdit(true, inp));
+      c.appendChild(inp);
+    } else { c.textContent = p.name; if (sel) c.title = 'Adı değiştirmek için tıkla'; }
+    box.appendChild(c);
+  });
+  const s = box.querySelector('.sel');
+  if (s) { const l = s.offsetLeft - 2, r = s.offsetLeft + s.offsetWidth + 2; if (l < box.scrollLeft) box.scrollLeft = l; else if (r > box.scrollLeft + box.clientWidth) box.scrollLeft = r - box.clientWidth; }
+  chipsOv();
+}
+const chipsOv = () => { const c = $('chips'); c.style.setProperty('--fl', c.scrollLeft > 1 ? '18px' : '0px'); c.style.setProperty('--fr', c.scrollLeft + c.clientWidth < c.scrollWidth - 2 ? '22px' : '0px'); };   // fade the edge that has more chips behind it
+function startEdit() {
+  if (su.editing) return;
+  su.editing = true; renderChips();
+  const inp = $('chips').querySelector('input'); if (inp) { inp.focus({ preventScroll: true }); inp.select(); }
+}
+function endEdit(commit, inp) {
+  if (!su.editing) return; su.editing = false;                                   // set first: removing the input fires blur again
+  const v = inp.value.trim(); if (commit && v) cur().name = v;
+  renderChips(); refresh();
+}
+function selectProfile(i) {
+  if (i === su.sel || !su.draft[i]) return;
+  su.sel = i; su.guide = !complete(cur()); su.introHold = false;
+  su.ear = su.guide ? (emptyEar(cur()) || 'L') : (su.ear || 'L');
+  su.msgUntil = 0; su.reveal = true; renderChips(); refresh();
+}
+function newProfile() {
+  let n = su.draft.length + 1, name; do { name = 'PROFİL ' + n++; } while (su.draft.some((p) => p.name === name));
+  su.draft.push({ id: null, name, left: null, right: null });
+  su.sel = su.draft.length - 1; su.guide = true; su.ear = 'L'; su.introHold = false; su.msgUntil = 0; su.reveal = true;
+  renderChips(); refresh(); startEdit();
+}
+function delProfile() {
+  if (su.first || su.draft.length < 2) return;
+  su.draft.splice(su.sel, 1); su.sel = Math.min(su.sel, su.draft.length - 1);
+  su.guide = !complete(cur()); su.ear = su.guide ? (emptyEar(cur()) || 'L') : (su.ear || 'L'); su.msgUntil = 0; su.reveal = true;
+  renderChips(); refresh();
+}
+
+// ----- device list -----
+function buildRows() {
+  const rows = (ui.devs || []).map((d) => ({ name: d.name, bt: d.bt, gone: false })), p = cur();
+  for (const n of [p.left, p.right]) if (n != null && !rows.some((r) => r.name === n)) rows.push({ name: n, bt: null, gone: true });   // unplugged but still in the profile
+  return rows;
+}
+function renderList() {
+  const list = $('list'), top = list.scrollTop, p = cur();
+  su.rows = buildRows(); su.hi = clamp(su.hi, 0, Math.max(0, su.rows.length - 1));
+  list.classList.toggle('noear', su.ear == null);
+  list.textContent = '';
+  if (!su.rows.length) { list.appendChild(mk('div', 'empty', ui.devs ? 'CİHAZ BULUNAMADI' : 'CİHAZLAR ARANIYOR')); return; }
+  su.rows.forEach((r, i) => {
+    const pt = parts(r.name), row = mk('div', 'row' + (r.gone ? ' gone' : '') + (p.left === r.name ? ' inL' : '') + (p.right === r.name ? ' inR' : '') + (i === su.hi ? ' kb' : ''));
+    row.dataset.i = i; row.title = r.name; row.setAttribute('role', 'option');
+    const t = mk('div', 'rt'), sub = mk('div', 'rs'), bits = [];
+    t.appendChild(mk('div', 'rn', pt.main));
+    if (pt.pre) bits.push(document.createTextNode(pt.pre));
+    if (r.gone) bits.push(mk('b', '', 'BAĞLI DEĞİL'));
+    else if (r.bt === true) bits.push(document.createTextNode('BLUETOOTH'));
+    else if (r.bt === false) bits.push(mk('b', '', 'BLUETOOTH · BAĞLI DEĞİL'));
+    bits.forEach((b, k) => { if (k) sub.appendChild(document.createTextNode(' · ')); sub.appendChild(b); });
+    if (bits.length) t.appendChild(sub);
+    row.appendChild(t);
+    if (p.left === r.name) row.appendChild(mk('span', 'bd L', 'SOL'));
+    if (p.right === r.name) row.appendChild(mk('span', 'bd R', 'SAĞ'));
+    list.appendChild(row);
+  });
+  list.scrollTop = top;
+}
+function revealHi() {
+  const list = $('list'), y = su.hi * ROW;
+  if (y < list.scrollTop) list.scrollTop = y; else if (y + ROW > list.scrollTop + LIST_H) list.scrollTop = y + ROW - LIST_H;
+}
+function syncHi() {                                                             // the highlight follows the active ear's device
+  const p = cur(), n = su.ear === 'L' ? p.left : su.ear === 'R' ? p.right : null, i = n == null ? -1 : buildRows().findIndex((r) => r.name === n);
+  if (i >= 0) su.hi = i;
+  su.reveal = true;
+}
+function moveHi(d) {
+  if (!su.rows.length) return;
+  $('list').classList.add('kbd');
+  su.hi = clamp(su.hi + d, 0, su.rows.length - 1);
+  document.querySelectorAll('#list .row').forEach((r, i) => r.classList.toggle('kb', i === su.hi));
+  revealHi();
+}
+function pickRow(i) {
+  const r = su.rows[i], p = cur(); if (!r || su.ear == null) return;
+  const mine = su.ear === 'L' ? 'left' : 'right', oth = mine === 'left' ? 'right' : 'left';
+  if (p[oth] === r.name) p[oth] = p[mine];                                      // the other ear already uses it: the two ears swap
+  p[mine] = r.name;
+  if (su.guide) { const o = su.ear === 'L' ? 'R' : 'L'; su.ear = p[o === 'L' ? 'left' : 'right'] == null ? o : null; }   // on to the other ear, or ready
+  su.introHold = false; su.msgUntil = 0; su.hi = i; su.reveal = true;
+  refresh();
+}
+function setEar(ear) {
+  if (su.ear === ear) return;
+  su.ear = ear; su.introHold = false; su.msgUntil = 0; syncHi(); refresh();
+}
+
+// ----- tags, header, keys -----
+function renderTags() {
+  for (const e of ['L', 'R']) {
+    const n = e === 'L' ? cur().left : cur().right, tn = $('tn' + e), tag = $('tag' + e);
+    tn.className = 'tn' + (n == null ? ' none' : isOff(n) ? ' gone' : ''); tn.textContent = n == null ? 'SEÇİLMEDİ' : tagLabel(n);
+    tag.classList.toggle('act', su.ear === e); tag.classList.toggle('lit', su.ear == null);
+  }
+  measureTags();
+}
+function measureTags() {                                                        // each line starts at the inner edge of its tag, at mid height
+  const L = $('tagL'), R = $('tagR');
+  anch.L = { x: L.offsetLeft + L.offsetWidth - 4, y: L.offsetTop + L.offsetHeight / 2 };
+  anch.R = { x: R.offsetLeft + 4, y: R.offsetTop + R.offsetHeight / 2 };
+}
+function say(t) {
+  su.msg = t; su.msgUntil = performance.now() + 1800; renderHeader();
+  clearTimeout(msgTimer); msgTimer = setTimeout(renderHeader, 1850);
+}
+function renderHeader() {
+  const hd = $('hdr'), now = performance.now();
+  let t, cls = '';
+  if (now < su.msgUntil) { t = su.msg; cls = ' warn'; }
+  else if (su.ear == null) t = "HAZIR · KAYDET'E BAS";
+  else { const w = su.ear === 'L' ? 'SOL' : 'SAĞ'; t = su.guide ? `${su.ear === 'L' ? 1 : 2}/2 · ${w} KULAĞINDAKİ CİHAZI SEÇ` : `${w} KULAK · CİHAZ SEÇ`; }
+  hd.textContent = t; hd.className = 'sv-hdr' + cls;
+  const sv = $('sv'); sv.classList.toggle('eR', su.ear === 'R'); sv.classList.toggle('e0', su.ear == null);
+}
+function renderKeys() {
+  const ok = complete(cur());
+  const set = (s, o) => { const b = $('sk-' + s), k = b.closest('.k'); b.disabled = !!o.dis; k.classList.toggle('dis', !!o.dis); k.classList.toggle('act', !!o.act); k.classList.toggle('pulse', !!o.pulse); };
+  set('sol', { act: su.ear === 'L' }); set('sag', { act: su.ear === 'R' });
+  set('yeni', { dis: su.first }); set('sil', { dis: su.first || su.draft.length < 2 }); set('vazgec', { dis: su.first });
+  set('kaydet', { act: ok, pulse: ok && su.guide && su.ear == null });           // the pip lights when saving is possible, and pulses when it is the only thing left to do
+}
+function refresh() {
+  if (!su.open) return;
+  renderTags(); renderHeader(); renderList(); renderKeys(); pushHead();
+  if (su.reveal) { revealHi(); su.reveal = false; }
+}
+function shake(el) { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
+function saveSetup() {
+  const p = cur();
+  if (!complete(p)) {
+    shake($('sk-kaydet'));
+    const e = emptyEar(p), both = p.left == null && p.right == null;
+    if (!both) setEar(e); else if (su.ear == null) setEar('L');                // point at the empty ear (setEar clears the message, so say it after)
+    say(both ? 'İKİ KULAK DA BOŞ · CİHAZ SEÇ' : e === 'L' ? 'SOL KULAK BOŞ · CİHAZ SEÇ' : 'SAĞ KULAK BOŞ · CİHAZ SEÇ');
+    return;
+  }
+  send('profile:save:' + JSON.stringify({ profiles: su.draft.map(({ id, name, left, right }) => ({ id, name, left, right })), active: su.sel }));
+  su.savedAt = performance.now();
+  closeSetup();
+}
+function cancelSetup() { if (su.first || !su.open) return; closeSetup(); }
+
+// ----- the 3D head -----
+const earInfo = (n) => {
+  if (n == null) return { kind: null, off: false };
+  const d = devOf(n);
+  return { kind: (d ? d.bt != null : !!ui.btKnown[n]) ? 'aid' : 'bud', off: isOff(n) };   // Bluetooth devices are shown as hearing aids, everything else as wired earbuds
+};
+function pushHead() {
+  if (!h3) return;
+  const p = cur(), s = { active: su.introHold ? null : su.ear, left: earInfo(p.left), right: earInfo(p.right) }, key = JSON.stringify(s);
+  if (key === headKey) return;
+  headKey = key; h3.set(s);
+}
+function ensureHead() {
+  clearTimeout(h3Timer);
+  if (h3 || !window.Head3D) return;
+  try { h3 = Head3D.create($('hd3')); } catch (e) { h3 = null; return; }
+  headKey = '';
+  h3.onPick = (ear) => { if (su.open && (ear === 'L' || ear === 'R')) setEar(ear); };
+  h3.onFrame = onHeadFrame;
+}
+const lineO = { L: -1, R: -1 };
+function onHeadFrame(ears) {
+  for (const k of ['L', 'R']) {
+    const e = ears && ears[k], a = anch[k], ln = $('ln' + k), dt = $('dt' + k);
+    let o = 0;
+    if (e && a) {
+      ln.setAttribute('x1', a.x); ln.setAttribute('y1', a.y); ln.setAttribute('x2', e.x); ln.setAttribute('y2', e.y);
+      dt.setAttribute('cx', e.x); dt.setAttribute('cy', e.y);
+      o = e.front && !su.introHold ? (su.ear === k || su.ear == null ? 0.85 : 0.4) : 0;   // hidden while the intro plays; a line to an ear on the hidden side fades out
+    }
+    if (o !== lineO[k]) { lineO[k] = o; ln.style.opacity = dt.style.opacity = o; }
+  }
+}
+function dropHead() {
+  if (h3) { try { h3.destroy(); } catch (e) { /* ignore */ } h3 = null; }
+  for (const k of ['L', 'R']) { lineO[k] = 0; $('ln' + k).style.opacity = $('dt' + k).style.opacity = 0; }
+}
+
+// ----- open / close -----
+function openSetup(o = {}) {
+  if (su.open) return;
+  su.open = true; su.first = !!o.first; su.editing = false; su.msgUntil = 0;
+  su.draft = ui.profiles.map((p) => ({ ...p }));
+  if (!su.draft.length) su.draft.push({ id: null, name: 'PROFİL 1', left: null, right: null });
+  su.sel = Math.max(0, su.draft.findIndex((p) => p.id != null && p.id === ui.profile));
+  su.guide = su.first || !complete(cur());
+  su.ear = su.guide && cur().left != null && cur().right == null ? 'R' : 'L';
+  su.hi = 0; syncHi();
+  su.introHold = su.first && !!window.Head3D;
+  send('devices');
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();      // the profile bar that was clicked is about to disappear
+  if (o.instant) app.classList.add('notrans');
+  app.classList.add('setup');
+  if (o.instant) requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove('notrans')));
+  ensureHead();
+  renderChips(); refresh();
+  if (h3 && su.introHold) {                                                     // first launch: the head faces us, turns round, then presents the left ear
+    h3.intro();
+    clearTimeout(introTimer); introTimer = setTimeout(() => { su.introHold = false; pushHead(); }, 2200);
+  }
+}
+function closeSetup() {
+  if (!su.open) return;
+  su.open = false; su.editing = false; su.introHold = false; clearTimeout(introTimer);
+  const a = document.activeElement; if (a && a.closest && a.closest('.sv, #skeys')) a.blur();
+  app.classList.remove('setup');
+  clearTimeout(h3Timer); h3Timer = setTimeout(() => { if (!su.open) dropHead(); }, 700);   // after the glass has shrunk
+  sync();
+}
+
+// ----- events -----
+$('pbar').addEventListener('click', () => openSetup());
+$('chips').addEventListener('click', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  const c = e.target.closest('.chip'); if (!c) return;
+  const i = +c.dataset.i; if (i === su.sel) startEdit(); else selectProfile(i);
+});
+$('chips').addEventListener('scroll', chipsOv);
+$('chips').addEventListener('wheel', (e) => { const c = $('chips'); if (c.scrollWidth > c.clientWidth) { c.scrollLeft += (e.deltaY || e.deltaX); e.preventDefault(); } }, { passive: false });
+$('list').addEventListener('click', (e) => { const r = e.target.closest('.row'); if (r) pickRow(+r.dataset.i); });
+$('list').addEventListener('pointermove', () => $('list').classList.remove('kbd'));
+$('tagL').addEventListener('click', () => setEar('L'));
+$('tagR').addEventListener('click', () => setEar('R'));
+$('skeys').addEventListener('click', (e) => {
+  const b = e.target.closest('.rk'); if (!b || b.disabled) return;
+  ({ sol: () => setEar('L'), sag: () => setEar('R'), yeni: newProfile, sil: delProfile, vazgec: cancelSetup, kaydet: saveSetup })[b.dataset.s]();
+});
+// Tab or Left / Right switch the ear, Up / Down move in the list, Enter picks, Esc = VAZGEÇ. (While a name is being typed the input handles its own keys.)
+function setupKey(e) {
+  if (e.target && e.target.tagName === 'INPUT') return;
+  const k = e.key; let used = true;
+  if (e.repeat && (k === 'Enter' || k === 'Escape' || k === 'Tab')) { e.preventDefault(); return; }
+  if (k === 'Tab') setEar(su.ear === 'L' ? 'R' : 'L');
+  else if (k === 'ArrowLeft') setEar('L');
+  else if (k === 'ArrowRight') setEar('R');
+  else if (k === 'ArrowDown') moveHi(1);
+  else if (k === 'ArrowUp') moveHi(-1);
+  else if (k === 'Enter') pickRow(su.hi);
+  else if (k === 'Escape') cancelSetup();
+  else used = false;
+  if (used) { e.preventDefault(); e.stopPropagation(); }
+}
+
+// ---------- LED ring: a delay line. Sound enters at the top and travels the arc. ----------
+const rg = $('ring').getContext('2d'); rg.scale(2, 2);
+const RC = 160, RL = 111, N = 96, LED = [];
+for (let i = 0; i < N; i++) { const deg = i * 360 / N - 180, a = (deg - 90) * Math.PI / 180; LED.push({ deg, x: RC + Math.cos(a) * RL, y: RC + Math.sin(a) * RL }); }
+const FONT = "'Cascadia Mono','Cascadia Code',Consolas,'SF Mono',Menlo,monospace";
+function printScale(m) {
+  rg.lineWidth = 1; rg.lineCap = 'butt'; rg.font = `700 8.5px ${FONT}`; rg.textAlign = 'center'; rg.textBaseline = 'middle';
+  const pt = (deg, r) => { const a = (deg - 90) * Math.PI / 180; return [RC + Math.cos(a) * r, RC + Math.sin(a) * r]; };
+  const tick = (deg, major) => { rg.strokeStyle = major ? '#60606a' : '#38383e'; rg.beginPath(); rg.moveTo(...pt(deg, 126.5)); rg.lineTo(...pt(deg, major ? 131 : 129.5)); rg.stroke(); };
+  const lab = (deg, s, on) => { rg.fillStyle = on ? '#e4e4e8' : '#6a6a73'; rg.fillText(s, ...pt(deg, 141.5)); };
+  // The delay is symmetric: the scale runs clockwise for a delay >= 0 (right ear waits) and counter-clockwise for a delay < 0 (left ear waits).
+  if (m === 'gec') { const sg = ui.d < 0 ? -1 : 1; for (let ms = 0; ms <= 500; ms += 25) tick(sg * ms * 0.6, ms % 100 === 0); for (let ms = 0; ms <= 500; ms += 100) lab(sg * ms * 0.6, ms && sg < 0 ? '-' + ms : String(ms)); }
+  else if (m === 'mod') { lab(-45, 'MONO', !ui.stereo); lab(45, 'STEREO', ui.stereo); }
+  else { for (let v = 0; v <= 200; v += 10) tick(-135 + v * 1.35, v % 50 === 0); for (let v = 0; v <= 200; v += 50) lab(-135 + v * 1.35, String(v)); }
+}
+const cols = new Array(N), als = new Float32Array(N);
+function drawRing(now) {
+  rg.clearRect(0, 0, 320, 320);
+  const m = ui.mode, fade = clamp((now - ui.modeAt) / 260, 0, 1);
+  rg.globalAlpha = 0.3 + 0.7 * fade; printScale(m); rg.globalAlpha = 1;
+  const d = ui.d, ad = Math.abs(d), s = d < 0 ? -1 : 1;
+  const lv = Math.min(1, ui.vl / 120), rv = Math.min(1, ui.vr / 120);
+  const lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs;   // with either ear gone, the other plays undelayed
+  // Motion shows the sound, never the delay: both ears use the level of this instant. While the test tick is on, the GECİKME screen is for listening and does not move.
+  const quiet = ui.tick && m === 'gec', e0 = quiet ? 0 : env(0);
+  const eL = lAbs ? 0 : e0, eR = rAbs ? 0 : e0;
+  const sweep = (now - ui.sweep) / 700, blink = 0.5 + 0.5 * Math.sin(now / 260);
+  const bs = (now - ui.bootAt) / 1000, bf = clamp((bs - 0.9) / 0.25, 0, 1);
+  for (let i = 0; i < N; i++) {
+    const deg = LED[i].deg; let c = null, a = 0;
+    if (!ui.power) { cols[i] = null; als[i] = 0; continue; }
+    if (bs < 0.9) {                                                // power-on self test: one lap in the four parameter colours
+      const f = ((deg + 360) % 360) / 360, w = 1 - (bs / 0.9 * 1.3 - f) * 3.4, lit = w > 0 && w <= 1;
+      cols[i] = lit ? RGB[STRIP[Math.floor(f * 4)][0]] : null; als[i] = lit ? w : 0; continue;
+    }
+    if (m === 'gec') {
+      if (!live) { if (Math.abs(deg) < 5.7) { c = AMBER; a = 0.25 + 0.75 * blink; } }
+      else {
+        let p = deg * s; if (p < -4) p += 360; p /= 0.6;           // position along the arc, in ms
+        if (p <= ad + 3.2) {
+          const e = e0, head = p <= 6.5, tail = p >= ad - 6.5;
+          if (ui.locked) { c = RGB.mod; a = (head || tail ? 0.5 : 0.3) + 0.5 * e; }
+          else if (head) { c = d >= 0 ? RGB.sol : RGB.sag; a = 0.42 + 0.58 * e; }
+          else if (tail) { c = d >= 0 ? RGB.sag : RGB.sol; a = 0.42 + 0.58 * e; }
+          else { c = RGB.gec; a = 0.15 + 0.8 * e; }
+        }
+        if (ui.locked && sweep < 1) { const w = Math.max(0, 1 - Math.abs((deg + 180) / 360 - sweep) * 7); if (w > a) { c = RGB.mod; a = w; } }
+      }
+    } else if (m === 'mod') {
+      if (Math.abs(deg) <= 100) {
+        if (!ui.stereo) { c = RGB.mod; a = 0.2 + 0.8 * Math.max(eL * lv, eR * rv); }
+        else if (Math.abs(deg) > 5) { c = deg < 0 ? RGB.sol : RGB.sag; a = 0.2 + 0.8 * (deg < 0 ? eL * lv : eR * rv); }
+      }
+    } else {
+      const v = m === 'sol' ? ui.vl : ui.vr, end = -135 + v * 1.35;
+      if (deg >= -136 && deg <= end + 0.6) {
+        const e = m === 'sol' ? eL : eR, f = (deg + 135) / Math.max(1, end + 135);
+        c = RGB[m]; a = f < e * 1.1 ? 0.95 : 0.22; if (end - deg < 4) a = Math.max(a, 0.62);
+      }
+    }
+    cols[i] = c; als[i] = a * fade * bf;
+  }
+  // Light spilling onto the groove floor.
+  rg.save(); rg.beginPath(); rg.arc(RC, RC, 123.5, 0, TAU); rg.arc(RC, RC, 97, 0, TAU); rg.clip('evenodd'); rg.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < N; i++) if (cols[i] && als[i] > 0.2) {
+    const L = LED[i], g = rg.createRadialGradient(L.x, L.y, 0, L.x, L.y, 15);
+    g.addColorStop(0, `rgba(${cols[i]},${als[i] * 0.17})`); g.addColorStop(1, `rgba(${cols[i]},0)`);
+    rg.fillStyle = g; rg.fillRect(L.x - 15, L.y - 15, 30, 30);
+  }
+  rg.restore();
+  for (let i = 0; i < N; i++) {
+    const L = LED[i], c = cols[i], a = Math.min(1, als[i]);
+    rg.beginPath(); rg.arc(L.x, L.y, c ? 2.5 : 1.9, 0, TAU);
+    if (c) { rg.fillStyle = `rgba(${c},${a})`; rg.shadowColor = `rgb(${c})`; rg.shadowBlur = 3 + 11 * a; } else { rg.fillStyle = 'rgba(255,255,255,.055)'; rg.shadowBlur = 0; }
+    rg.fill(); rg.shadowBlur = 0;
+    if (c && a > 0.72) { rg.beginPath(); rg.arc(L.x, L.y, 1, 0, TAU); rg.fillStyle = `rgba(255,255,255,${(a - 0.72) * 2.6})`; rg.fill(); }
+  }
+  // The marker on the dial breathes with whatever the selected ear is playing.
+  const lvl = !ui.power ? 0 : m === 'sol' ? eL : m === 'sag' ? eR : m === 'mod' ? Math.max(eL, eR) : e0;
+  app.style.setProperty('--lv', lvl.toFixed(2));
+}
+
+// ---------- display: thin line art, four colour-coded parameters ----------
+const og = $('oled').getContext('2d'), OW = 332, OH = 164, SPAN = 620;
+const MF = (px, w = 700) => `${w} ${px}px ${FONT}`;
+// Monoline numerals on a 10 x 16 grid, drawn as strokes so they stay one line thick at any size.
+const GAP = 3.4, GL = {};
+for (const [ch, w, p] of [
+  ['0', 10, 'M5 0A5 5 0 0 1 10 5L10 11A5 5 0 0 1 0 11L0 5A5 5 0 0 1 5 0Z'],
+  ['1', 5, 'M0.4 3.4L4.6 0L4.6 16'],
+  ['2', 10, 'M0 5A5 5 0 1 1 8.6 8.5L0 16L10 16'],
+  ['3', 10, 'M0.9 2.3A4.6 4.2 0 1 1 5 8.4A5 3.8 0 1 1 0.6 14M3.4 8.4L5 8.4'],
+  ['4', 10, 'M7.6 16L7.6 0L0 11.2L10 11.2'],
+  ['5', 10, 'M9.2 0L1.6 0L1 7.6A5.2 5 0 1 1 0.4 13.6'],
+  ['6', 10, 'M8.8 1C3.5 0 0 4.5 0 10.8A5 5.2 0 1 0 10 10.8A5 5.2 0 1 0 0 10.8'],
+  ['7', 10, 'M0 0L10 0L3.6 16'],
+  ['8', 10, 'M5 0A4.2 4.1 0 1 1 5 8.2A4.2 4.1 0 1 1 5 0M5 8.2A5 3.9 0 1 1 5 16A5 3.9 0 1 1 5 8.2'],
+  ['9', 10, 'M10 5.2A5 5.2 0 1 0 0 5.2A5 5.2 0 1 0 10 5.2C10 11.5 6.5 16 1.2 15'],
+  ['-', 7, 'M0.5 8.6L6.5 8.6'],
+]) GL[ch] = { w, p: new Path2D(p) };
+function numW(str, h) { let w = 0; for (const ch of str) if (GL[ch]) w += GL[ch].w + GAP; return (w - GAP) * h / 16; }
+function num(str, x, top, h, col, lw, glow = 0) {
+  const sc = h / 16; let cx = x;
+  og.save(); og.strokeStyle = col; og.lineCap = 'round'; og.lineJoin = 'round'; og.shadowColor = col; og.shadowBlur = glow;
+  for (const ch of str) { const gl = GL[ch]; if (!gl) continue; og.save(); og.translate(cx, top); og.scale(sc, sc); og.lineWidth = lw / sc; og.stroke(gl.p); og.restore(); cx += (gl.w + GAP) * sc; }
+  og.restore(); return cx - GAP * sc;
+}
+function text(s, x, y, px, col, align = 'left', w = 700) { og.font = MF(px, w); og.textAlign = align; og.fillStyle = col; og.fillText(s, x, y); }
+// A name cut with an ellipsis so that it is at most `maxW` wide in the given font.
+const fitCache = new Map();
+function fit(s, px, w, maxW) {
+  const key = `${px}|${w}|${maxW}|${s}`; let r = fitCache.get(key); if (r !== undefined) return r;
+  og.font = MF(px, w);
+  if (og.measureText(s).width <= maxW) r = s;
+  else { let t = s; while (t.length > 1 && og.measureText(t + '…').width > maxW) t = t.slice(0, -1); r = t.trimEnd() + '…'; }
+  if (fitCache.size > 200) fitCache.clear();
+  fitCache.set(key, r); return r;
+}
+// Level history as thin bars, newest on the right. Both ears show the same history; the time scale is SPAN ms across the trace.
+function trace(x0, x1, y, h, col, gain, A) {
+  og.strokeStyle = col; og.lineWidth = 1.3; og.lineCap = 'round';
+  const n = Math.floor((x1 - x0) / 3) + 1;
+  for (let i = 0; i < n; i++) {
+    const v = Math.min(1, env((1 - i / (n - 1)) * SPAN) * gain), x = x0 + i * 3;
+    og.globalAlpha = A * (0.38 + 0.62 * v); og.beginPath(); og.moveTo(x, y - 0.4 - v * h); og.lineTo(x, y + 0.4 + v * h); og.stroke();
+  }
+  og.globalAlpha = A;
+}
+function padlock(x, y, col) {
+  og.strokeStyle = col; og.lineWidth = 1.3; og.lineJoin = 'round';
+  og.beginPath(); og.roundRect(x, y + 4.5, 9, 7, 1.6); og.stroke();
+  og.beginPath(); og.moveTo(x + 2.2, y + 4.5); og.lineTo(x + 2.2, y + 2.9); og.arc(x + 4.5, y + 2.9, 2.3, Math.PI, 0); og.lineTo(x + 6.8, y + 4.5); og.stroke();
+}
+// A head seen from above (nose up), so left really is on the left. The hearing aid (Bluetooth) is on the ear that does not wait
+// (o.aidL: the left ear), the wired bud with its cable on the other. Each ear keeps its own colour.
+// offL / offR: that ear's device is absent (blinking amber outline).
+function head(hx, hy, o, A) {
+  og.lineCap = 'round'; og.lineJoin = 'round'; og.lineWidth = 1.4;
+  og.globalAlpha = A * 0.85; og.strokeStyle = '#ececf0';
+  og.beginPath(); og.arc(hx, hy, 22, 0, TAU); og.stroke();
+  og.beginPath(); og.moveTo(hx - 5.5, hy - 21.3); og.quadraticCurveTo(hx, hy - 32, hx + 5.5, hy - 21.3); og.stroke();
+  og.beginPath(); og.arc(hx - 22, hy, 5.5, Math.PI / 2, Math.PI * 1.5); og.stroke();
+  og.beginPath(); og.arc(hx + 22, hy, 5.5, -Math.PI / 2, Math.PI / 2); og.stroke();
+  // one ear: sx = -1 left, +1 right; aid = hearing aid (dot and hook), else earbud (dot and cable)
+  const ear = (sx, aid, col, dimmed, off) => {
+    const base = A * (dimmed ? 0.3 : 1), X = hx + sx * 25.2;
+    og.globalAlpha = base; og.fillStyle = col; og.strokeStyle = col;
+    if (off) { og.strokeStyle = '#ffb020'; og.globalAlpha = A * (0.45 + 0.55 * (0.5 + 0.5 * Math.sin(NOW / 260))); og.beginPath(); og.arc(X, hy, 2.6, 0, TAU); og.stroke(); og.strokeStyle = col; og.globalAlpha = base; }
+    else { og.beginPath(); og.arc(X, hy, 2.8, 0, TAU); og.fill(); }
+    if (aid) { if (!off) { og.beginPath(); if (sx < 0) og.arc(hx - 24, hy + 1, 8.4, Math.PI * 1.1, Math.PI * 1.6); else og.arc(hx + 24, hy + 1, 8.4, -Math.PI * 0.6, -Math.PI * 0.1); og.stroke(); } }
+    else { og.beginPath(); og.moveTo(hx + sx * 27.2, hy + 2.6); og.bezierCurveTo(hx + sx * 32, hy + 14, hx + sx * 21, hy + 25, hx + sx * 27, hy + 39); og.stroke(); }
+  };
+  ear(-1, o.aidL, o.lc, o.dimL, o.offL); ear(1, !o.aidL, o.rc, o.dimR, o.offR);
+  // sound reaching each ear
+  const arcs = (cx, dir, n, lvl, col, dim) => {
+    og.strokeStyle = col; og.shadowColor = col;
+    for (let i = 0; i < n; i++) { const a = dim ? 0.13 : clamp(lvl * 1.7 - i * 0.22, 0.16, 1); og.globalAlpha = A * a; og.shadowBlur = dim ? 0 : 5 * a; og.beginPath(); og.arc(cx, hy, 11 + i * 7, dir - 0.62, dir + 0.62); og.stroke(); }
+    og.shadowBlur = 0;
+  };
+  arcs(hx - 27, Math.PI, o.ln, o.ll, o.offL ? '#ffb020' : o.lc, o.dimL || o.offL); arcs(hx + 27, 0, o.rn, o.rl, o.offR ? '#ffb020' : o.rc, o.dimR || o.offR);
+  og.globalAlpha = A;
+}
+function boot(p) {
+  og.globalAlpha = Math.min(1, p * 5) * (p > 0.84 ? (1 - p) / 0.16 : 1);
+  og.font = "200 30px 'Segoe UI Variable Display','Segoe UI Light','Segoe UI',-apple-system,sans-serif"; og.textAlign = 'center'; og.textBaseline = 'alphabetic'; og.fillStyle = '#ececf0';
+  og.fillText('duoear', OW / 2, 84);
+  const e = 1 - Math.pow(1 - Math.min(1, p * 1.5), 3);
+  ['gec', 'sol', 'sag', 'mod'].forEach((k, i) => { og.fillStyle = COL[k]; og.fillRect(OW / 2 - 43 + i * 22, 100, 20 * clamp(e * 4 - i, 0, 1), 1.5); });
+  og.globalAlpha = 1;
+}
+const STRIP = [['gec', 'GECİKME'], ['sol', 'SOL'], ['sag', 'SAĞ'], ['mod', 'KANAL']];
+function drawOled(now) {
+  og.setTransform(2, 0, 0, 2, 0, 0); og.globalAlpha = 1; og.shadowBlur = 0; og.clearRect(0, 0, OW, OH);
+  if (!ui.power) return;
+  const bt = (now - ui.bootAt) / 1000;
+  if (bt < 0.9) { boot(bt / 0.9); return; }
+  const bf = clamp((bt - 0.9) / 0.25, 0, 1);
+  const m = ui.mode, d = ui.d, ad = Math.abs(d), c = COL[m], dim = 'rgba(236,236,240,.6)';
+  const lv = Math.min(1.3, ui.vl / 100), rv = Math.min(1.3, ui.vr / 100);
+  const lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs;
+  const aidL = d >= 0;                             // the ear that does not wait is the Bluetooth (hearing aid) one
+  og.textBaseline = 'alphabetic';
+  // Top strip: the four parameters, always visible, each in its own colour.
+  STRIP.forEach(([key, lab], i) => {
+    const val = key === 'gec' ? String(d) : key === 'sol' ? String(ui.vl) : key === 'sag' ? String(ui.vr) : (ui.stereo ? '2' : '1');
+    const x = 16 + i * 79, on = key === m;
+    og.globalAlpha = bf * (on ? 1 : 0.42);
+    text(lab, x, 15, 7, on ? COL[key] : '#ececf0');
+    num(val, x + 0.5, 21, 10, COL[key], 1.3, on ? 3 : 0);
+    if (on) { og.fillStyle = COL[key]; og.fillRect(x, 36.5, Math.max(12, numW(val, 10) + 1), 1.4); }
+  });
+  og.globalAlpha = bf * 0.12; og.fillStyle = '#fff'; og.fillRect(16, 44, OW - 32, 0.75);
+  const k = clamp((now - ui.modeAt) / 220, 0, 1), A = bf * k;
+  og.save(); og.translate(0, (1 - k) * (1 - k) * 10); og.globalAlpha = A;
+  if (m === 'gec') {
+    const lock = ui.locked, off = !live, nc = lock ? COL.mod : c;
+    const quiet = ui.tick, e0 = quiet ? 0 : env(0);                // motion shows the sound, never the delay; with the tick on, nothing here moves
+    const big = String(d).length >= 4;                             // a negative three-digit delay has four glyphs: smaller, same baseline
+    og.globalAlpha = A * (off ? 0.32 : 1);
+    const xr = num(String(d), 16.5, big ? 64 : 58, big ? 40 : 46, nc, 2.1, 7);
+    og.globalAlpha = A * (off ? 0.3 : 0.78); text('ms', xr + 9, 104, 11, nc, 'left', 500);
+    if (lock) { og.globalAlpha = A; padlock(xr + 31, 91.5, COL.mod); }
+    og.globalAlpha = A;
+    const fault = ui.sink.state === 'missing' || ui.sink.state === 'error' ? 'SES KAYNAĞI BULUNAMADI'
+      : ui.err != null ? 'WINDOWS ÇIKIŞI AYARLANAMADI'
+      : lAbs && rAbs ? 'KULAKLIKLAR BAĞLI DEĞİL'
+      : lAbs ? (aidL ? 'İŞİTME CİHAZI ' : 'KULAKLIK ') + { missing: 'BAĞLI DEĞİL', unused: 'SEÇİLMEDİ', error: 'HATASI' }[ui.left.state]
+      : rAbs ? (aidL ? 'KULAKLIK ' : 'İŞİTME CİHAZI ') + { missing: 'BAĞLI DEĞİL', unused: 'SEÇİLMEDİ', error: 'HATASI' }[ui.right.state] : null;
+    if (fault) { og.globalAlpha = A * (0.5 + 0.5 * (0.5 + 0.5 * Math.sin(now / 260))); text(fault, 16, 122, 7.5, '#ffb020'); og.globalAlpha = A; }
+    else if (lock) text(now - ui.nopeAt < 900 ? 'KİLİTLİ · AÇMAK İÇİN KİLİT TUŞU' : 'KİLİTLİ', 16, 122, 7.5, now - ui.nopeAt < 900 ? '#ececf0' : dim);
+    else if (quiet) text('TEK TIK DUYANA KADAR ÇEVİR', 16, 122, 7.5, dim);
+    else text(d === 0 ? 'BEKLEME YOK' : d > 0 ? 'SAĞ KULAK BEKLİYOR' : 'SOL KULAK BEKLİYOR', 16, 122, 7.5, dim);
+    text('L', 16, 139.6, 7, COL.sol); text('R', 16, 153.6, 7, COL.sag);
+    trace(30, 172, 137, 5, lock ? COL.mod : COL.sol, lAbs || quiet ? 0 : lv, A * (lAbs ? 0.4 : 1));   // both traces show the same history, lined up
+    trace(30, 172, 151, 5, lock ? COL.mod : COL.sag, rAbs || quiet ? 0 : rv, A * (rAbs ? 0.4 : 1));
+    if (ad > 0 && !off) {
+      const xs = 172 - (ad / SPAN) * 142; og.strokeStyle = nc; og.lineWidth = 1.3; og.lineCap = 'round';
+      og.beginPath(); og.moveTo(xs, 144); og.lineTo(172, 144); og.moveTo(xs, 141.8); og.lineTo(xs, 146.2); og.moveTo(172, 141.8); og.lineTo(172, 146.2); og.stroke();
+    }
+    head(250, 104, { lc: lock ? COL.mod : COL.sol, rc: lock ? COL.mod : COL.sag, ll: e0 * lv, rl: e0 * rv, ln: 4, rn: 4, offL: lAbs, offR: rAbs, aidL }, A);
+  } else if (m === 'sol' || m === 'sag') {
+    const L = m === 'sol', v = L ? ui.vl : ui.vr, own = L ? ui.left : ui.right, off = isAbs(own), e = env(0) * Math.min(1.3, v / 100);
+    const xr = num(String(v), 16.5, 58, 46, c, 2.1, 7);
+    og.globalAlpha = A * 0.78; text('%', xr + 9, 104, 11, c, 'left', 500); og.globalAlpha = A;
+    text(`${lbl(own.label)} · ${off ? WORD[own.state] : L === aidL ? 'BLUETOOTH' : 'KABLOLU'}`, 16, 122, 7.5, off ? '#ffb020' : dim);
+    trace(16, 172, 144, 9, c, off ? 0 : v / 100, A);
+    const n = clamp(Math.round(v / 40), 0, 5);
+    head(250, 104, { lc: COL.sol, rc: COL.sag, ll: L ? e : 0, rl: L ? 0 : e, ln: L ? n : 2, rn: L ? 2 : n, dimL: !L, dimR: L, offL: L && off, offR: !L && off, aidL }, A);
+  } else {
+    const st = ui.stereo, xr = num(st ? '2' : '1', 16.5, 58, 46, c, 2.1, 7);
+    og.globalAlpha = A * 0.78; text('kanal', xr + 9, 104, 11, c, 'left', 500); og.globalAlpha = A;
+    text(st ? 'STEREO · SOL SOLA · SAĞ SAĞA' : 'MONO · TÜM SES İKİ KULAĞA', 16, 122, 7.5, dim);
+    text('L', 16, 139.6, 7, st ? COL.sol : COL.mod); text('R', 16, 153.6, 7, st ? COL.sag : COL.mod);
+    trace(30, 172, 137, 5, st ? COL.sol : COL.mod, lAbs ? 0 : lv, A); trace(30, 172, 151, 5, st ? COL.sag : COL.mod, rAbs ? 0 : rv, A);
+    head(250, 104, { lc: st ? COL.sol : COL.mod, rc: st ? COL.sag : COL.mod, ll: env(0) * lv, rl: env(0) * rv, ln: 4, rn: 4, offL: lAbs, offR: rAbs, aidL }, A);
+  }
+  og.restore();
+}
+
+function frame(now) { NOW = now; sample(now); drawRing(now); drawOled(now); requestAnimationFrame(frame); }
+sync(); requestAnimationFrame(frame);
+window.addEventListener('load', () => send('ready'));
+// ================= PREVIEW: only when opened in a normal browser (no window.ipc). Fake host + synthetic level. =================
+// URL parameters: first=1 (no profile yet: setup opens after the boot animation), setup=1 (open straight into setup),
+// power, offset, stereo, tick, locked, left / right / sink (force that ear's state, e.g. left=missing), error=1, quiet=1.
+if (!window.ipc) {
+  document.documentElement.classList.add('preview');
+  const DEV = [
+    { name: 'Kulaklıklar (L-Phonak işitme cihazı)', bt: true, label: 'Phonak' },
+    { name: 'Kulaklık (EarPods)', bt: null, label: 'EarPods' },
+    { name: 'Hoparlör (JBL Flip 4)', bt: false, label: 'JBL Flip 4' },
+    { name: 'VG27AQE5A (NVIDIA High Definition Audio)', bt: null, label: 'VG27AQE5A' },
+    { name: 'Hoparlör (Steam Streaming Speakers)', bt: null, label: 'Steam Speakers' },
+    { name: 'VG27AQML1A (NVIDIA High Definition Audio)', bt: null, label: 'VG27AQML1A' },
+  ];
+  const SINK = { label: 'Realtek Digital Output', name: 'Realtek Digital Output (Realtek(R) Audio)', state: 'playing' };
+  const q = new URLSearchParams(location.search), first = q.get('first') === '1';
+  const offset = q.has('offset') ? clamp(Math.round(+q.get('offset') || 0), -500, 500) : 195;
+  const fake = {
+    power: q.get('power') !== '0', busy: false, offset: first ? 0 : offset, volL: 100, volR: 100,
+    stereo: q.get('stereo') === '1', tick: q.get('tick') === '1' && q.get('power') !== '0', locked: q.get('locked') === '1',
+    devs: DEV.map(({ name, bt, label }) => ({ name, bt, label })),
+    profiles: first ? [] : [
+      { id: 'p1', name: 'EV', left: DEV[0].name, right: DEV[1].name, offset, volL: 100, volR: 100, stereo: false },
+      { id: 'p2', name: 'SALON', left: DEV[0].name, right: DEV[2].name, offset: 40, volL: 100, volR: 100, stereo: false },
+    ],
+    profile: first ? null : 'p1', nextId: 3, error: q.get('error') === '1' ? 'Preview error' : null,
+    ov: { left: q.get('left') ? { state: q.get('left') } : {}, right: q.get('right') ? { state: q.get('right') } : {}, sink: q.get('sink') ? { state: q.get('sink') } : {} },   // forced fields
+  };
+  if (q.get('setup') === '1') ui.openOnPush = true;
+  const inner = (n) => { const a = n ? n.indexOf('(') : -1, z = n ? n.lastIndexOf(')') : -1; return a >= 0 && z > a ? n.slice(a + 1, z) : n || ''; };   // the text inside the parentheses
+  // One ear of the active profile as the host reports it: a device that is unplugged or whose Bluetooth link is down is "missing".
+  const earOf = (name) => {
+    if (name == null) return { label: '', name: null, state: 'unused' };
+    const d = fake.devs.find((x) => x.name === name), k = DEV.find((x) => x.name === name);
+    return { label: k ? k.label : inner(name), name, state: !d || d.bt === false ? 'missing' : 'playing' };
+  };
+  const snapshot = () => {
+    const ap = fake.profiles.find((p) => p.id === fake.profile) || null;
+    return {
+      power: fake.power, busy: false, offset: fake.offset, volL: fake.volL, volR: fake.volR, stereo: fake.stereo, tick: fake.tick, locked: fake.locked,
+      left: Object.assign(earOf(ap && ap.left), fake.ov.left), right: Object.assign(earOf(ap && ap.right), fake.ov.right), sink: Object.assign({ ...SINK }, fake.ov.sink),
+      error: fake.error, profiles: fake.profiles.map(({ id, name, left, right }) => ({ id, name, left, right })), profile: fake.profile, setup: fake.profiles.length === 0,
+    };
+  };
+  const pushFake = () => setTimeout(() => window.duoear.state(snapshot()), 30);
+  // The host replaces its profile list with the saved one. A profile keeps its delay, volumes and channel mode; a new one starts from the current values.
+  function saveFake(json) {
+    let d; try { d = JSON.parse(json); } catch (e) { return; }
+    if (!d || !Array.isArray(d.profiles) || !d.profiles.length) return;
+    const ap = fake.profiles.find((p) => p.id === fake.profile);
+    if (ap) Object.assign(ap, { offset: fake.offset, volL: fake.volL, volR: fake.volR, stereo: fake.stereo });    // stash the values of the profile that was active
+    fake.profiles = d.profiles.map((p) => {
+      const old = p.id != null ? fake.profiles.find((o) => o.id === p.id) : null, src = old || fake;
+      return { id: old ? old.id : 'p' + fake.nextId++, name: String(p.name).slice(0, 10), left: p.left ?? null, right: p.right ?? null, offset: src.offset, volL: src.volL, volR: src.volR, stereo: src.stereo };
+    });
+    const act = fake.profiles[clamp(d.active | 0, 0, fake.profiles.length - 1)];
+    fake.profile = act.id; fake.offset = act.offset; fake.volL = act.volL; fake.volR = act.volR; fake.stereo = act.stereo;   // the main screen takes the active profile's values
+  }
+  window.ipc = { postMessage(m) {
+    if (m.startsWith('profile:save:')) { saveFake(m.slice(13)); pushFake(); return; }       // the JSON contains ':' - do not split it
+    const [c, a, b] = m.split(':');
+    if (c === 'devices') { setTimeout(() => window.duoear.devices(fake.devs.map((x) => ({ ...x }))), 30); return; }
+    else if (c === 'offset') fake.offset = clamp(+a, -500, 500);
+    else if (c === 'vol') fake[a === 'L' ? 'volL' : 'volR'] = clamp(+b, 0, 200);
+    else if (c === 'stereo') fake.stereo = a === '1';
+    else if (c === 'power') { fake.power = a === '1'; if (!fake.power) fake.tick = false; }
+    else if (c === 'tick') fake.tick = a === '1' && fake.power;
+    else if (c === 'lock') fake.locked = a === '1';
+    else if (c !== 'ready') return;
+    pushFake();
+  } };
+  // Console helpers: __preview.push({ left: { state: 'missing' }, offset: -80 }) changes the state; __preview.devices([...]) changes the device list
+  // (as when something is plugged in or out) and the host sends it again.
+  window.__preview = {
+    push(patch) {
+      for (const k in patch) { if (patch[k] && typeof patch[k] === 'object' && fake.ov[k]) Object.assign(fake.ov[k], patch[k]); else fake[k] = patch[k]; }
+      pushFake();
+    },
+    devices(list) { fake.devs = list; setTimeout(() => { window.duoear.devices(fake.devs.map((x) => ({ ...x }))); window.duoear.state(snapshot()); }, 30); },
+  };
+  if (q.get('quiet') !== '1') (function feed(t) {
+    const p = (t / 1000) % 1;                                      // a big pulse on the beat, a smaller one between
+    if (fake.power) window.duoear.level(Math.max(0.55 * Math.exp(-p * 9), 0.22 * Math.exp(-((p + 0.5) % 1) * 9)) + 0.02 * Math.random());
+    requestAnimationFrame(feed);
+  })(performance.now());
+}
+</script>
+</body>
+</html>

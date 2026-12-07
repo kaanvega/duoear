@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Head3D test</title>
+<style>
+  html, body { margin: 0; background: #000; color: #9a9aa2; font: 12px 'Segoe UI', system-ui, sans-serif; }
+  body { padding: 16px; }
+  .row { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+  .box { position: relative; width: 332px; height: 230px; background: #000; outline: 1px solid #1c1c20; }
+  .zoom { width: 664px; height: 460px; overflow: hidden; outline: 1px solid #1c1c20; }
+  .zoom .box { transform: scale(2); transform-origin: 0 0; }
+  .dot { position: absolute; width: 5px; height: 5px; margin: -3px 0 0 -3px; border-radius: 50%; pointer-events: none; }
+  .bar { margin: 14px 0 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .bar b { color: #55555d; font-weight: 600; letter-spacing: .12em; font-size: 10px; margin-right: 2px; }
+  button { background: #1a1a1e; color: #cfcfd6; border: 1px solid #2c2c32; border-radius: 6px; padding: 5px 9px; font: inherit; cursor: pointer; }
+  button:hover { background: #26262c; } button.on { background: #e9e9ed; color: #111; }
+  #log { margin-top: 10px; color: #6a6a73; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<div class="row">
+  <div><div id="a" class="box"></div></div>
+  <div class="zoom"><div id="b" class="box"></div></div>
+</div>
+<div class="bar"><b>ACTIVE</b><button data-a="L">L</button><button data-a="R">R</button><button data-a="">none</button>
+  <b>LEFT</b><button data-k="left:aid">aid</button><button data-k="left:bud">bud</button><button data-k="left:">bare</button><button data-o="left">off</button>
+  <b>RIGHT</b><button data-k="right:aid">aid</button><button data-k="right:bud">bud</button><button data-k="right:">bare</button><button data-o="right">off</button>
+  <b>OTHER</b><button id="intro">intro</button><button id="jump">jump (finish animation)</button><label><input type="checkbox" id="dots"> ear markers</label></div>
+<div id="log"></div>
+<script src="head3d.js"></script>
+<script>
+  // ?sim: replace requestAnimationFrame with a manual clock (window.drive(seconds)) so animation can be stepped
+  // deterministically when the page is throttled or hidden.
+  if (/[?&]sim/.test(location.search)) {
+    var simQ = [], simNow = performance.now() + 1000, simId = 0;
+    window.requestAnimationFrame = function (cb) { simQ.push([++simId, cb]); return simId; };
+    window.cancelAnimationFrame = function (id) { simQ = simQ.filter(function (e) { return e[0] !== id; }); };
+    window.drive = function (sec) { var end = simNow + sec * 1000, n = 0; while (simNow < end) { simNow += 16.667; var q = simQ; simQ = []; q.forEach(function (e) { e[1](simNow); n++; }); } return n; };
+  }
+</script>
+<script>
+  var heads = [Head3D.create(document.getElementById('a')), Head3D.create(document.getElementById('b'))];
+  var state = { active: null, left: { kind: 'aid', off: false }, right: { kind: 'bud', off: false } };
+  var markers = document.getElementById('dots'), log = document.getElementById('log');
+  heads.forEach(function (h, i) {
+    h.onPick = function (e) { log.textContent = 'picked ' + e + ' (head ' + (i + 1) + ')'; state.active = e; apply(); };
+    var host = h === heads[0] ? document.getElementById('a') : document.getElementById('b'), dots = {};
+    ['L', 'R'].forEach(function (e) { var d = document.createElement('i'); d.className = 'dot'; d.style.background = e === 'L' ? '#2d8cff' : '#ff7a2a'; host.appendChild(d); dots[e] = d; });
+    h.onFrame = function (ears) { ['L', 'R'].forEach(function (e) { var d = dots[e]; d.style.display = markers.checked ? '' : 'none'; d.style.left = ears[e].x + 'px'; d.style.top = ears[e].y + 'px'; d.style.opacity = ears[e].front ? 1 : 0.25; }); };
+  });
+  function apply() {
+    heads.forEach(function (h) { h.set(JSON.parse(JSON.stringify(state))); });
+    document.querySelectorAll('button[data-a]').forEach(function (b) { b.classList.toggle('on', (b.dataset.a || null) === state.active); });
+    document.querySelectorAll('button[data-k]').forEach(function (b) { var p = b.dataset.k.split(':'); b.classList.toggle('on', (state[p[0]].kind || '') === p[1]); });
+    document.querySelectorAll('button[data-o]').forEach(function (b) { b.classList.toggle('on', state[b.dataset.o].off); });
+  }
+  document.querySelectorAll('button[data-a]').forEach(function (b) { b.onclick = function () { state.active = b.dataset.a || null; apply(); }; });
+  document.querySelectorAll('button[data-k]').forEach(function (b) { b.onclick = function () { var p = b.dataset.k.split(':'); state[p[0]].kind = p[1] || null; apply(); }; });
+  document.querySelectorAll('button[data-o]').forEach(function (b) { b.onclick = function () { state[b.dataset.o].off = !state[b.dataset.o].off; apply(); }; });
+  document.getElementById('intro').onclick = function () { heads.forEach(function (h) { h.intro(); }); };
+  document.getElementById('jump').onclick = function () { heads.forEach(function (h) { h.jump(); }); };
+  markers.onchange = function () { heads.forEach(function (h) { h.renderNow(); }); };
+  apply();
+  log.textContent = 'Canvas 2D low-poly head' + (/[?&]sim/.test(location.search) ? ' (stepped clock: window.drive(seconds))' : '');
+</script>
+</body>
+</html>
