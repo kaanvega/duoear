@@ -13,10 +13,11 @@ use crate::hotkeys::{self, Hotkeys};
 use crate::icon;
 use crate::instance::Guard;
 use crate::log;
-use crate::model::{self, Command};
+use crate::model::{self, Command, PickerDevice};
 use crate::state::{Shared, WindowCmd};
 use crate::tray::{Tray, TrayView};
 use crate::Args;
+use duoear::bluetooth::PairedDevice;
 use duoear::Settings;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -42,6 +43,9 @@ const LEVEL_EVERY: Duration = Duration::from_millis(16);
 const STATUS_EVERY: Duration = Duration::from_millis(250);
 /// Poll interval while the window is shown but there is nothing to meter.
 const IDLE_POLL: Duration = Duration::from_millis(250);
+/// How often the device list and the Bluetooth links are looked at while the
+/// page wants the list (the Bluetooth query takes a few ms).
+const DEVICE_POLL: Duration = Duration::from_secs(1);
 
 /// Events sent into the event loop from other threads and from the IPC callback.
 #[derive(Debug, Clone, Copy)]
@@ -52,6 +56,11 @@ enum UserEvent {
     UiReady,
     /// The page sent `devices`: it wants the list of output devices.
     DevicesRequested,
+    /// The page sent `devices:off`: it does not want the list any more.
+    DevicesNotWanted,
+    /// Answer the page with a state push even if nothing changed (after a
+    /// `profile:save`, which can be refused).
+    PushState,
     /// The page's close button.
     CloseButton,
 }
@@ -73,7 +82,7 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
 
     let window_builder = WindowBuilder::new()
         .with_title("DuoEar")
-        .with_inner_size(LogicalSize::new(420.0, 700.0))
+        .with_inner_size(LogicalSize::new(420.0, 716.0))
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
@@ -134,6 +143,7 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         last_state: None,
         devices_wanted: false,
         force_devices: false,
+        next_device_poll: Instant::now(),
         picker_from: None,
         last_picker: None,
         visible: false,
@@ -188,10 +198,16 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::Ready => {
             let _ = proxy.send_event(UserEvent::UiReady);
         }
-        Command::Devices => {
+        Command::Devices(true) => {
             let _ = proxy.send_event(UserEvent::DevicesRequested);
         }
-        Command::Device { idx, name } => shared.assign_ear(idx, name),
+        Command::Devices(false) => {
+            let _ = proxy.send_event(UserEvent::DevicesNotWanted);
+        }
+        Command::ProfileSave(save) => {
+            shared.save_profiles(save);
+            let _ = proxy.send_event(UserEvent::PushState);
+        }
         Command::Offset(ms) => {
             shared.set_offset(ms);
         }
@@ -235,11 +251,13 @@ struct App {
     devices_wanted: bool,
     /// Push the device list even if it did not change (after a `devices` request).
     force_devices: bool,
-    /// What the last device list was built from: the listed devices and the
-    /// sink needle. The list is only rebuilt when these change.
-    picker_from: Option<(Vec<String>, String)>,
+    /// When the device list and the Bluetooth links are looked at next.
+    next_device_poll: Instant,
+    /// What the last device list was built from: the listed devices, the
+    /// Bluetooth links and the sink needle. The list is only rebuilt when these change.
+    picker_from: Option<(Vec<String>, Vec<PairedDevice>, String)>,
     /// The device list last pushed to the page.
-    last_picker: Option<Vec<String>>,
+    last_picker: Option<Vec<PickerDevice>>,
     /// Window shown and not minimised (what `Core::window_visible` mirrors).
     visible: bool,
     /// A session exists (as of the last pump).
@@ -273,6 +291,12 @@ impl App {
                 self.devices_wanted = true;
                 self.force_devices = true;
                 self.shared.refresh_devices();
+                self.next_device_poll = Instant::now() + DEVICE_POLL;
+                self.pump();
+            }
+            Event::UserEvent(UserEvent::DevicesNotWanted) => self.devices_wanted = false,
+            Event::UserEvent(UserEvent::PushState) => {
+                self.force_push = true;
                 self.pump();
             }
             Event::UserEvent(UserEvent::CloseButton)
@@ -352,6 +376,8 @@ impl App {
                 // The peak gathered while hidden is old news.
                 let _ = self.shared.level();
                 self.next_level = now;
+                // So is the device list.
+                self.next_device_poll = now;
             }
         }
         self.shared.lock().window_visible = visible;
@@ -373,18 +399,31 @@ impl App {
             self.last_status = now;
         }
 
-        let (settings, busy, tick, status, devices, autostart) = {
-            let c = self.shared.lock();
-            (c.settings.clone(), c.busy, c.tick, c.status.clone(), c.devices.clone(), c.autostart)
+        // The device list and Bluetooth links: looked at again at most once a
+        // second, only while the page wants the list and can be seen.
+        if self.devices_wanted && self.visible && now >= self.next_device_poll {
+            self.next_device_poll = now + DEVICE_POLL;
+            self.shared.refresh_devices();
+        }
+
+        let (settings, busy, tick, status, devices, paired, autostart, setup_requested) = {
+            let mut c = self.shared.lock();
+            let setup_requested = self.ui_ready && std::mem::take(&mut c.setup_requested);
+            (c.settings.clone(), c.busy, c.tick, c.status.clone(), c.devices.clone(), c.paired.clone(), c.autostart, setup_requested)
         };
         self.running = status.is_some();
-        self.push_devices(devices.as_deref(), &settings.src);
+        self.push_devices(devices.as_deref(), &paired, &settings.src);
+        if setup_requested {
+            self.eval("window.duoear&&window.duoear.openSetup&&window.duoear.openSetup()");
+        }
         if let Some(tray) = &mut self.tray {
             tray.sync(&TrayView {
                 enabled: settings.enabled,
                 tooltip: model::tooltip(settings.enabled, settings.offset_ms),
-                devices,
+                devices: devices.clone(),
                 needles: [settings.a.clone(), settings.b.clone(), settings.src.clone()],
+                profiles: settings.profiles.iter().map(|p| (p.id.clone(), p.name.clone())).collect(),
+                active_profile: settings.active_profile.clone(),
                 manage_default: settings.manage_default_device,
                 autostart,
             });
@@ -392,7 +431,7 @@ impl App {
 
         // State push: only when it differs from what the page already has.
         if self.ui_ready {
-            let text = model::state_json(&settings, busy, tick, status.as_ref()).to_string();
+            let text = model::state_json(&settings, busy, tick, status.as_ref(), devices.as_deref()).to_string();
             if self.force_push || self.last_state.as_deref() != Some(text.as_str()) {
                 self.eval(&format!("window.duoear&&window.duoear.state({text})"));
                 self.last_state = Some(text);
@@ -421,25 +460,27 @@ impl App {
 
     /// Pushes the output device list to the page once it asked for it, when it
     /// differs from the one the page has and once after each request. Cheap
-    /// when nothing changed: the list is rebuilt only if the listed devices or
-    /// the sink needle changed. Waits while no list has been read yet.
-    fn push_devices(&mut self, devices: Option<&[String]>, src: &str) {
+    /// when nothing changed: the list is rebuilt only if the listed devices,
+    /// the Bluetooth links or the sink needle changed. Waits while no list has
+    /// been read yet.
+    fn push_devices(&mut self, devices: Option<&[String]>, paired: &[PairedDevice], src: &str) {
         if !self.ui_ready || !self.devices_wanted {
             return;
         }
         let Some(devices) = devices else { return };
-        let same_inputs = self.picker_from.as_ref().is_some_and(|(d, s)| d.as_slice() == devices && s == src);
+        let same_inputs =
+            self.picker_from.as_ref().is_some_and(|(d, p, s)| d.as_slice() == devices && p.as_slice() == paired && s == src);
         if same_inputs && !self.force_devices {
             return;
         }
-        let picker = model::picker_devices(devices, src);
+        let picker = model::picker_entries(devices, paired, src);
         if self.force_devices || self.last_picker.as_ref() != Some(&picker) {
-            let json = serde_json::to_string(&picker).unwrap_or_else(|_| "[]".to_string());
+            let json = model::picker_json(&picker);
             self.eval(&format!("window.duoear&&window.duoear.devices({json})"));
             self.last_picker = Some(picker);
         }
         self.force_devices = false;
-        self.picker_from = Some((devices.to_vec(), src.to_string()));
+        self.picker_from = Some((devices.to_vec(), paired.to_vec(), src.to_string()));
     }
 
     /// How long the loop may sleep before the pump has to run again.

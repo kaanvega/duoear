@@ -28,10 +28,16 @@ pub struct TrayView {
     pub needles: [String; 3],
     pub manage_default: bool,
     pub autostart: bool,
+    /// `(id, name)` of every profile, in list order.
+    pub profiles: Vec<(String, String)>,
+    pub active_profile: Option<String>,
 }
 
 /// What the device submenus were last built from.
 type BuiltFrom = (Option<Vec<String>>, [String; 3]);
+
+/// What the profile submenu was last built from: `(id, name)` per profile and the active id.
+type ProfilesBuiltFrom = (Vec<(String, String)>, Option<String>);
 
 pub struct Tray {
     icon: Option<TrayIcon>,
@@ -42,6 +48,11 @@ pub struct Tray {
     /// should show.
     device_checks: Vec<(CheckMenuItem, bool)>,
     built_from: Option<BuiltFrom>,
+    profile_menu: Submenu,
+    /// The check items currently in the profile submenu and the state each
+    /// should show.
+    profile_checks: Vec<(CheckMenuItem, bool)>,
+    profiles_built_from: Option<ProfilesBuiltFrom>,
     manage_default: CheckMenuItem,
     /// Only on platforms with an autostart.
     autostart: Option<CheckMenuItem>,
@@ -59,6 +70,7 @@ impl Tray {
     pub fn create(shared: &Arc<Shared>, enabled: bool) -> Tray {
         let toggle = CheckMenuItem::with_id(model::ID_TOGGLE, "DuoEar'ı aç/kapat", true, enabled, None);
         let device_menus = Role::ALL.map(|role| Submenu::new(role.title(), true));
+        let profile_menu = Submenu::new("Profiller", true);
         let manage_default = CheckMenuItem::with_id(
             model::ID_MANAGE_DEFAULT,
             "Windows ses çıkışını otomatik yönet",
@@ -75,6 +87,7 @@ impl Tray {
             menu.append(&MenuItem::with_id(model::ID_TICK, "Test tıkı", true, None))?;
             menu.append(&PredefinedMenuItem::separator())?;
 
+            menu.append(&profile_menu)?;
             let devices = Submenu::new("Cihazlar", true);
             for sub in &device_menus {
                 devices.append(sub)?;
@@ -157,6 +170,8 @@ impl Tray {
                     let now = menu_shared.lock().settings.manage_default_device;
                     menu_shared.set_manage_default(!now);
                 }
+                Some(MenuAction::Setup) => menu_shared.open_setup(),
+                Some(MenuAction::Profile(id)) => menu_shared.activate_profile(&id),
                 Some(MenuAction::Device { role, name }) => menu_shared.choose_device(role, name),
                 None => {}
             }
@@ -168,6 +183,9 @@ impl Tray {
             device_menus,
             device_checks: Vec::new(),
             built_from: None,
+            profile_menu,
+            profile_checks: Vec::new(),
+            profiles_built_from: None,
             manage_default,
             autostart,
             last: None,
@@ -184,6 +202,7 @@ impl Tray {
     pub fn sync(&mut self, view: &TrayView) {
         self.sync_icon(view);
         self.sync_devices(view);
+        self.sync_profiles(view);
         // A menu flips a check item on click by itself; comparing with the
         // item's own state (not with what was last pushed) undoes that
         // whenever the real state did not follow.
@@ -192,7 +211,7 @@ impl Tray {
         if let Some(item) = &self.autostart {
             set_check(item, view.autostart);
         }
-        for (item, checked) in &self.device_checks {
+        for (item, checked) in self.device_checks.iter().chain(&self.profile_checks) {
             set_check(item, *checked);
         }
     }
@@ -211,6 +230,30 @@ impl Tray {
             }
         }
         self.last = Some(key);
+    }
+
+    /// Rebuilds the profile submenu (one check item per profile, then
+    /// "Kurulum…") when the profile list or the active profile changed.
+    fn sync_profiles(&mut self, view: &TrayView) {
+        let key = (view.profiles.clone(), view.active_profile.clone());
+        if self.profiles_built_from.as_ref() == Some(&key) {
+            return;
+        }
+        self.profile_checks.clear();
+        while self.profile_menu.remove_at(0).is_some() {}
+        for entry in model::profile_entries(&view.profiles, view.active_profile.as_deref()) {
+            let item = CheckMenuItem::with_id(entry.id, entry.label, true, entry.checked, None);
+            if self.profile_menu.append(&item).is_ok() {
+                self.profile_checks.push((item, entry.checked));
+            }
+        }
+        if self.profile_checks.is_empty() {
+            let _ = self.profile_menu.append(&MenuItem::new("(profil yok)", false, None));
+        }
+        let _ = self.profile_menu.append(&PredefinedMenuItem::separator());
+        let _ = self.profile_menu.append(&MenuItem::with_id(model::ID_SETUP, "Kurulum…", true, None));
+        log::event(&format!("tray: profile menu built ({} profiles)", view.profiles.len()));
+        self.profiles_built_from = Some(key);
     }
 
     /// Rebuilds the three device submenus when the device list or one of the

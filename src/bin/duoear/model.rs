@@ -1,7 +1,9 @@
 //! Small pure helpers (limits, the UI's message format, the state object it
 //! receives) kept apart from the window code so they can be unit tested.
 
-use duoear::{DeviceState, DeviceStatus, Settings, Status};
+use duoear::bluetooth::{link_state, PairedDevice};
+use duoear::settings::{default_profile_name, MAX_PROFILES, MAX_PROFILE_NAME};
+use duoear::{DeviceState, DeviceStatus, Profile, Settings, Status};
 use serde_json::{json, Value};
 
 /// Delay range offered by the GUI, in ms. Symmetric: positive delays the right
@@ -48,11 +50,12 @@ pub const IDX_LEFT: usize = 1;
 pub enum Command {
     /// The page finished loading; answer with a state push.
     Ready,
-    /// The page wants the list of output devices.
-    Devices,
-    /// Put the output device `name` (a full device name) in the ear with
-    /// backend index `idx`.
-    Device { idx: usize, name: String },
+    /// The page wants the list of output devices (`true`), now and whenever it
+    /// changes, or no longer wants it (`false`).
+    Devices(bool),
+    /// The edited profile list; `None` when the message was invalid (it changes
+    /// nothing, but the page still gets a state push as the answer).
+    ProfileSave(Option<ProfileSave>),
     /// Delay in ms, already clamped.
     Offset(i32),
     /// Volume in percent, already clamped, for the output with backend index `idx`
@@ -83,24 +86,18 @@ fn parse_int(v: &str) -> Option<i32> {
 
 /// Parses the UI's plain-string messages (`offset:120`, `vol:L:80`, `power:1`,
 /// `win:min`, ...). Anything malformed (unknown word, missing or extra field,
-/// non-numeric value, flag other than 0/1, empty device name) gives `None`;
-/// numbers are clamped.
+/// non-numeric value, flag other than 0/1) gives `None`; numbers are clamped.
+/// `profile:save:<json>` is the exception: the JSON holds ':' itself and is
+/// kept whole, and a bad one is still a command (see [`Command::ProfileSave`]).
 pub fn parse_command(msg: &str) -> Option<Command> {
-    // Device names can contain ':', so `dev:<L|R>:<name>` keeps its tail whole.
-    if let Some(rest) = msg.strip_prefix("dev:") {
-        let mut parts = rest.splitn(2, ':');
-        let idx = match parts.next()? {
-            "L" => IDX_LEFT,
-            "R" => IDX_RIGHT,
-            _ => return None,
-        };
-        let name = parts.next().filter(|n| !n.is_empty())?;
-        return Some(Command::Device { idx, name: name.to_string() });
+    if let Some(json) = msg.strip_prefix("profile:save:") {
+        return Some(Command::ProfileSave(parse_profile_save(json)));
     }
     let parts: Vec<&str> = msg.split(':').collect();
     match parts.as_slice() {
         ["ready"] => Some(Command::Ready),
-        ["devices"] => Some(Command::Devices),
+        ["devices"] => Some(Command::Devices(true)),
+        ["devices", "off"] => Some(Command::Devices(false)),
         ["offset", v] => Some(Command::Offset(clamp_offset(parse_int(v)?))),
         ["vol", "L", v] => Some(Command::Vol { idx: IDX_LEFT, percent: clamp_vol(parse_int(v)?) }),
         ["vol", "R", v] => Some(Command::Vol { idx: IDX_RIGHT, percent: clamp_vol(parse_int(v)?) }),
@@ -200,6 +197,31 @@ pub fn picker_devices(devices: &[String], src_needle: &str) -> Vec<String> {
     devices.iter().filter(|d| !duoear::session::name_matches(d, src_needle)).cloned().collect()
 }
 
+/// One entry of the device list the page receives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerDevice {
+    pub name: String,
+    /// `Some(true)`: Bluetooth with its link up, `Some(false)`: Bluetooth with
+    /// its link down, `None`: not a Bluetooth device.
+    pub bt: Option<bool>,
+    pub label: String,
+}
+
+/// The list for `window.duoear.devices`: every output but the sink's, with the
+/// Bluetooth link state and the short label.
+pub fn picker_entries(devices: &[String], paired: &[PairedDevice], src_needle: &str) -> Vec<PickerDevice> {
+    picker_devices(devices, src_needle)
+        .into_iter()
+        .map(|name| PickerDevice { bt: link_state(&name, paired), label: short_label(&name), name })
+        .collect()
+}
+
+/// The JSON text of a device list.
+pub fn picker_json(entries: &[PickerDevice]) -> String {
+    let list: Vec<Value> = entries.iter().map(|d| json!({ "name": d.name, "bt": d.bt, "label": d.label })).collect();
+    Value::Array(list).to_string()
+}
+
 /// The new `(a, b)` needles after putting device `name` in the ear with backend
 /// index `idx` ([`IDX_RIGHT`] = a, [`IDX_LEFT`] = b). `None` when `name` is the
 /// sink's device (its output would feed back into its own input) or when
@@ -218,10 +240,35 @@ pub fn assign_ear(a: &str, b: &str, src: &str, idx: usize, name: &str) -> Option
     Some((new_a.to_string(), new_b.to_string()))
 }
 
+/// An ear device of a profile as the page gets it: the full name of the
+/// current output device the stored text selects (the matching the session
+/// uses), else the stored text itself, `None` when there is none.
+fn profile_device(stored: &str, devices: Option<&[String]>) -> Option<String> {
+    let stored = stored.trim();
+    if stored.is_empty() {
+        return None;
+    }
+    let found = devices.and_then(|list| list.iter().find(|d| duoear::session::name_matches(d, stored)));
+    Some(found.map_or_else(|| stored.to_string(), |d| d.clone()))
+}
+
 /// The object `window.duoear.state(...)` receives. `left` is output B (the
 /// hearing aid, `settings.b`, `vol[1]`, `status.b`), `right` is output A (the
-/// wired headphone, `settings.a`, `vol[0]`, `status.a`).
-pub fn state_json(settings: &Settings, busy: bool, tick: bool, status: Option<&Status>) -> Value {
+/// wired headphone, `settings.a`, `vol[0]`, `status.a`). `devices` is the
+/// current output device list, if it has been read.
+pub fn state_json(settings: &Settings, busy: bool, tick: bool, status: Option<&Status>, devices: Option<&[String]>) -> Value {
+    let profiles: Vec<Value> = settings
+        .profiles
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "name": p.name,
+                "left": profile_device(&p.left, devices),
+                "right": profile_device(&p.right, devices),
+            })
+        })
+        .collect();
     json!({
         "power": settings.enabled,
         "busy": busy,
@@ -235,7 +282,138 @@ pub fn state_json(settings: &Settings, busy: bool, tick: bool, status: Option<&S
         "right": device_json(&settings.a, status.map(|s| &s.a)),
         "sink": device_json(&settings.src, status.map(|s| &s.sink)),
         "error": status.and_then(|s| s.default_device_error.clone()),
+        "profiles": profiles,
+        "profile": settings.active().map(|p| p.id.as_str()),
+        "setup": settings.profiles.is_empty(),
     })
+}
+
+// ---- profiles ---------------------------------------------------------------
+
+/// One profile of a `profile:save` message, already checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveEntry {
+    /// `None`: a new profile.
+    pub id: Option<String>,
+    /// Trimmed, 1 to [`MAX_PROFILE_NAME`] characters (an empty name was replaced).
+    pub name: String,
+    /// Trimmed device texts; empty means no device.
+    pub left: String,
+    pub right: String,
+}
+
+/// A `profile:save` message that passed the checks that need nothing but the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileSave {
+    pub entries: Vec<SaveEntry>,
+    /// Index into `entries` of the profile that becomes active.
+    pub active: usize,
+}
+
+/// A text field of the message: absent or null is empty, a string must have no
+/// line break. `None` is an invalid field. The text is trimmed.
+fn text_field(v: Option<&Value>) -> Option<String> {
+    match v {
+        None | Some(Value::Null) => Some(String::new()),
+        Some(Value::String(s)) if !s.contains(['\r', '\n']) => Some(s.trim().to_string()),
+        _ => None,
+    }
+}
+
+/// Whether two ear device texts select the same device (either one selects
+/// the other's device, as the session would match them). Empty is no device.
+fn same_device(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (duoear::session::name_matches(a, b) || duoear::session::name_matches(b, a))
+}
+
+/// Parses and validates the JSON of `profile:save`: 1 to [`MAX_PROFILES`]
+/// profiles, names of at most [`MAX_PROFILE_NAME`] characters without line
+/// breaks (an empty one becomes `PROFİL n`), device texts without line breaks,
+/// left and right of a profile selecting different devices, `active` pointing
+/// into the list. `None` when anything is wrong.
+pub fn parse_profile_save(json: &str) -> Option<ProfileSave> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let list = v.get("profiles")?.as_array()?;
+    if list.is_empty() || list.len() > MAX_PROFILES {
+        return None;
+    }
+    let active = usize::try_from(v.get("active")?.as_u64()?).ok().filter(|&a| a < list.len())?;
+    let mut entries = Vec::with_capacity(list.len());
+    for (i, item) in list.iter().enumerate() {
+        let id = match item.get("id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.clone()),
+            _ => return None,
+        };
+        let mut name = text_field(item.get("name"))?;
+        if name.chars().count() > MAX_PROFILE_NAME {
+            return None;
+        }
+        if name.is_empty() {
+            name = default_profile_name(i + 1);
+        }
+        let left = text_field(item.get("left"))?;
+        let right = text_field(item.get("right"))?;
+        if same_device(&left, &right) {
+            return None;
+        }
+        entries.push(SaveEntry { id, name, left, right });
+    }
+    Some(ProfileSave { entries, active })
+}
+
+/// The id `n` that is not in use: `p<max+1>` over the ids of the form `p<n>`.
+fn fresh_id(taken: &[&str]) -> String {
+    let max = taken.iter().filter_map(|id| id.strip_prefix('p')?.parse::<u32>().ok()).max().unwrap_or(0);
+    format!("p{}", max.saturating_add(1))
+}
+
+/// Applies a save message to the stored profile list. An entry with a known id
+/// keeps that profile's delay, volumes and channel mode and takes the new name
+/// and devices; any other entry is a new profile (new id, default calibration);
+/// stored profiles missing from the message are gone. Returns the new list and
+/// the id of the profile to activate. `None` (nothing to change) when an ear
+/// is the sink's device (`src` is its name needle) or one id appears twice.
+pub fn apply_profile_save(stored: &[Profile], src: &str, save: &ProfileSave) -> Option<(Vec<Profile>, String)> {
+    let is_sink = |dev: &str| !dev.is_empty() && duoear::session::name_matches(dev, src);
+    if save.entries.iter().any(|e| is_sink(&e.left) || is_sink(&e.right)) {
+        return None;
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for id in save.entries.iter().filter_map(|e| e.id.as_deref()) {
+        if seen.contains(&id) {
+            return None;
+        }
+        seen.push(id);
+    }
+    // New ids are numbered past every id in use, deleted ones included.
+    let mut taken: Vec<String> = stored.iter().map(|p| p.id.clone()).collect();
+    let mut out = Vec::with_capacity(save.entries.len());
+    for e in &save.entries {
+        let mut p = match e.id.as_deref().and_then(|id| stored.iter().find(|p| p.id == id)) {
+            Some(old) => old.clone(),
+            None => {
+                let id = fresh_id(&taken.iter().map(String::as_str).collect::<Vec<_>>());
+                taken.push(id.clone());
+                Profile::new(&id, "", "", "")
+            }
+        };
+        p.name = e.name.clone();
+        p.left = e.left.clone();
+        p.right = e.right.clone();
+        out.push(p);
+    }
+    let active = out[save.active].id.clone();
+    Some((out, active))
+}
+
+/// The check items of the tray's profile submenu from the `(id, name)` pairs:
+/// one per profile, the active one checked.
+pub fn profile_entries(profiles: &[(String, String)], active: Option<&str>) -> Vec<DeviceEntry> {
+    profiles
+        .iter()
+        .map(|(id, name)| DeviceEntry { label: name.clone(), id: profile_menu_id(id), checked: active == Some(id.as_str()) })
+        .collect()
 }
 
 // ---- tray menu ------------------------------------------------------------
@@ -248,6 +426,10 @@ pub const ID_QUIT: &str = "quit";
 pub const ID_REFRESH: &str = "refresh";
 pub const ID_AUTOSTART: &str = "autostart";
 pub const ID_MANAGE_DEFAULT: &str = "manage_default";
+/// "Kurulum…": show the window and open the setup screen.
+pub const ID_SETUP: &str = "setup";
+/// Prefix of the profile items: `profile:<profile id>`.
+const ID_PROFILE_PREFIX: &str = "profile:";
 /// Prefix of the device items: `dev:<role>:<device name>`.
 const ID_DEVICE_PREFIX: &str = "dev";
 
@@ -334,6 +516,11 @@ pub fn device_entries(role: Role, devices: &[String], needle: &str, offer_none: 
     entries
 }
 
+/// Menu id of "activate the profile `id`".
+pub fn profile_menu_id(id: &str) -> String {
+    format!("{ID_PROFILE_PREFIX}{id}")
+}
+
 /// What a tray menu click asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
@@ -344,6 +531,10 @@ pub enum MenuAction {
     RefreshDevices,
     ToggleAutostart,
     ToggleManageDefault,
+    /// Show the window and open the setup screen.
+    Setup,
+    /// Activate the profile with this id.
+    Profile(String),
     /// Use `name` (the full device name) for `role`; an empty name (only
     /// valid for [`Role::Left`]) means "none".
     Device { role: Role, name: String },
@@ -360,7 +551,11 @@ pub fn parse_menu_id(id: &str) -> Option<MenuAction> {
         ID_REFRESH => return Some(MenuAction::RefreshDevices),
         ID_AUTOSTART => return Some(MenuAction::ToggleAutostart),
         ID_MANAGE_DEFAULT => return Some(MenuAction::ToggleManageDefault),
+        ID_SETUP => return Some(MenuAction::Setup),
         _ => {}
+    }
+    if let Some(profile) = id.strip_prefix(ID_PROFILE_PREFIX) {
+        return (!profile.is_empty()).then(|| MenuAction::Profile(profile.to_string()));
     }
     // Device names can contain ':', so only the first two separators count.
     let mut parts = id.splitn(3, ':');
@@ -441,20 +636,16 @@ mod tests {
         assert_eq!(parse_command("win:drag"), Some(Command::WinDrag));
         assert_eq!(parse_command("win:min"), Some(Command::WinMin));
         assert_eq!(parse_command("win:close"), Some(Command::WinClose));
-        assert_eq!(parse_command("devices"), Some(Command::Devices));
+        assert_eq!(parse_command("devices"), Some(Command::Devices(true)));
+        assert_eq!(parse_command("devices:off"), Some(Command::Devices(false)));
     }
 
     #[test]
-    fn device_commands_parse_with_the_ear_index_and_the_whole_name() {
-        assert_eq!(parse_command("dev:L:Phonak"), Some(Command::Device { idx: 1, name: "Phonak".into() }));
-        assert_eq!(parse_command("dev:R:Kulaklık (EarPods)"), Some(Command::Device { idx: 0, name: "Kulaklık (EarPods)".into() }));
-        // A ':' inside the name belongs to the name.
-        assert_eq!(
-            parse_command("dev:L:Headset: Hands-Free AG: x"),
-            Some(Command::Device { idx: 1, name: "Headset: Hands-Free AG: x".into() })
-        );
-        assert_eq!(parse_command("dev:R::"), Some(Command::Device { idx: 0, name: ":".into() }));
-        for bad in ["dev", "dev:", "dev:L", "dev:L:", "dev:R:", "dev:X:Name", "dev:l:Name", "devices:1", "devices "] {
+    fn the_old_device_commands_are_gone() {
+        for old in ["dev:L:Phonak", "dev:R:Kulaklık (EarPods)", "dev:L:", "dev:X:Name"] {
+            assert_eq!(parse_command(old), None, "{old:?}");
+        }
+        for bad in ["devices:on", "devices:", "devices:off:1", "devices:1", "devices "] {
             assert_eq!(parse_command(bad), None, "{bad:?}");
         }
     }
@@ -488,7 +679,7 @@ mod tests {
 
     #[test]
     fn state_maps_settings_to_the_right_fields() {
-        let v = state_json(&settings(), false, true, None);
+        let v = state_json(&settings(), false, true, None, None);
         assert_eq!(v["power"], true);
         assert_eq!(v["busy"], false);
         assert_eq!(v["offset"], 120);
@@ -503,7 +694,7 @@ mod tests {
         assert_eq!(v["right"]["label"], "Wired");
         assert_eq!(v["sink"]["label"], "Sink");
 
-        let mono = state_json(&Settings { mono: true, enabled: false, ..settings() }, true, false, None);
+        let mono = state_json(&Settings { mono: true, enabled: false, ..settings() }, true, false, None, None);
         assert_eq!((mono["stereo"].clone(), mono["power"].clone(), mono["busy"].clone()), (false.into(), false.into(), true.into()));
     }
 
@@ -518,7 +709,7 @@ mod tests {
                 status("", DeviceState::Missing),
             )
         };
-        let v = state_json(&settings(), false, false, Some(&st));
+        let v = state_json(&settings(), false, false, Some(&st), None);
         assert_eq!(v["right"]["name"], "Kulaklık (EarPods)");
         assert_eq!(v["right"]["label"], "EarPods");
         assert_eq!(v["sink"]["name"], "VG27AQE5A (NVIDIA High Definition Audio)");
@@ -527,7 +718,7 @@ mod tests {
         assert_eq!(v["left"]["name"], Value::Null);
         assert_eq!(v["left"]["label"], "Aid");
         // No status at all (off): names are null, labels come from the needles.
-        let off = state_json(&settings(), false, false, None);
+        let off = state_json(&settings(), false, false, None, None);
         assert_eq!((off["right"]["name"].clone(), off["right"]["label"].clone()), (Value::Null, "Wired".into()));
     }
 
@@ -613,7 +804,7 @@ mod tests {
             status("Wired", DeviceState::Playing),
             status("Aid", DeviceState::Missing),
         );
-        let v = state_json(&settings(), false, false, Some(&st));
+        let v = state_json(&settings(), false, false, Some(&st), None);
         assert_eq!(v["right"]["state"], "playing", "right = A = status.a");
         assert_eq!(v["left"]["state"], "missing", "left = B = status.b");
         assert_eq!(v["sink"]["state"], "error");
@@ -623,7 +814,7 @@ mod tests {
             status("Wired", DeviceState::Missing),
             status("Aid", DeviceState::Playing),
         );
-        let v = state_json(&settings(), false, false, Some(&swapped));
+        let v = state_json(&settings(), false, false, Some(&swapped), None);
         assert_eq!((v["right"]["state"].clone(), v["left"]["state"].clone()), ("missing".into(), "playing".into()));
     }
 
@@ -652,7 +843,7 @@ mod tests {
                 status("", DeviceState::Missing),
             )
         };
-        let v = state_json(&Settings { b: String::new(), ..settings() }, false, false, Some(&st));
+        let v = state_json(&Settings { b: String::new(), ..settings() }, false, false, Some(&st), None);
         assert_eq!(v["left"]["state"], "unused");
         assert_eq!(v["left"]["label"], "");
         assert_eq!(v["error"], "erişim reddedildi");
@@ -705,6 +896,27 @@ mod tests {
         assert_eq!(parse_menu_id("refresh"), Some(MenuAction::RefreshDevices));
         assert_eq!(parse_menu_id("autostart"), Some(MenuAction::ToggleAutostart));
         assert_eq!(parse_menu_id("manage_default"), Some(MenuAction::ToggleManageDefault));
+        assert_eq!(parse_menu_id("setup"), Some(MenuAction::Setup));
+    }
+
+    #[test]
+    fn profile_menu_ids_round_trip() {
+        for id in ["p1", "p12", "a:b", "x.y"] {
+            assert_eq!(parse_menu_id(&profile_menu_id(id)), Some(MenuAction::Profile(id.to_string())), "{id:?}");
+        }
+        assert_eq!(parse_menu_id("profile:"), None);
+        assert_eq!(parse_menu_id("profile"), None);
+        assert_eq!(parse_menu_id("profiles:p1"), None);
+    }
+
+    #[test]
+    fn tray_profile_entries_check_the_active_one() {
+        let list = [("p1".to_string(), "EV".to_string()), ("p2".to_string(), "SALON".to_string())];
+        let e = profile_entries(&list, Some("p2"));
+        assert_eq!(e[0], DeviceEntry { label: "EV".into(), id: "profile:p1".into(), checked: false });
+        assert_eq!(e[1], DeviceEntry { label: "SALON".into(), id: "profile:p2".into(), checked: true });
+        assert!(profile_entries(&list, None).iter().all(|x| !x.checked));
+        assert!(profile_entries(&[], Some("p1")).is_empty());
     }
 
     #[test]
@@ -732,6 +944,195 @@ mod tests {
         for bad in ["", "nope", "dev", "dev:", "dev:a", "dev:x:Name", "dev:A:Name", "Toggle", "toggle:1", "refresh "] {
             assert_eq!(parse_menu_id(bad), None, "{bad:?}");
         }
+    }
+
+    // ---- profiles and the setup bridge ----
+
+    fn stored() -> Vec<Profile> {
+        vec![
+            Profile { offset_ms: 195, mono: false, vol_left: 90, vol_right: 110, ..Profile::new("p1", "EV", "Phonak", "EarPods") },
+            Profile { offset_ms: -40, ..Profile::new("p3", "SALON", "JBL", "Realtek Out") },
+        ]
+    }
+
+    fn save_json(profiles: &str, active: &str) -> String {
+        format!(r#"{{"profiles":{profiles},"active":{active}}}"#)
+    }
+
+    fn parsed(profiles: &str, active: &str) -> Option<ProfileSave> {
+        parse_profile_save(&save_json(profiles, active))
+    }
+
+    #[test]
+    fn profile_save_is_one_command_with_the_json_kept_whole() {
+        let msg = format!("profile:save:{}", save_json(r#"[{"id":null,"name":"A: b","left":"x:y","right":null}]"#, "0"));
+        let Some(Command::ProfileSave(Some(save))) = parse_command(&msg) else { panic!("{msg}") };
+        assert_eq!(save.entries, vec![SaveEntry { id: None, name: "A: b".into(), left: "x:y".into(), right: String::new() }]);
+        assert_eq!(save.active, 0);
+        // A broken message is still a command, so the page gets its state push.
+        assert_eq!(parse_command("profile:save:{"), Some(Command::ProfileSave(None)));
+        assert_eq!(parse_command("profile:save:"), Some(Command::ProfileSave(None)));
+    }
+
+    #[test]
+    fn profile_save_fields_are_checked() {
+        let one = |entry: &str| parsed(&format!("[{entry}]"), "0");
+        assert!(one(r#"{"id":"p1","name":"EV","left":"A","right":"B"}"#).is_some());
+        // Trimmed; an empty or blank name becomes PROFİL n (n counts from 1 in the message).
+        let two = parsed(r#"[{"id":null,"name":"  EV  ","left":" A ","right":"B"},{"id":null,"name":"  ","left":null,"right":null}]"#, "1").unwrap();
+        assert_eq!((two.entries[0].name.as_str(), two.entries[0].left.as_str()), ("EV", "A"));
+        assert_eq!(two.entries[1].name, "PROFİL 2");
+        assert_eq!(two.active, 1);
+        // Names: 24 characters fit (not bytes), 25 do not, no line breaks inside.
+        assert!(one(&format!(r#"{{"id":null,"name":"{}","left":"A","right":"B"}}"#, "İ".repeat(24))).is_some());
+        assert!(one(&format!(r#"{{"id":null,"name":"{}","left":"A","right":"B"}}"#, "x".repeat(25))).is_none());
+        assert!(one(r#"{"id":null,"name":"a\nb","left":"A","right":"B"}"#).is_none());
+        assert!(one(r#"{"id":null,"name":"a\rb","left":"A","right":"B"}"#).is_none());
+        // Device texts: no line breaks, strings or null only.
+        assert!(one(r#"{"id":null,"name":"x","left":"A\nB","right":"B"}"#).is_none());
+        assert!(one(r#"{"id":null,"name":"x","left":"A","right":5}"#).is_none());
+        assert!(one(r#"{"id":5,"name":"x","left":"A","right":"B"}"#).is_none());
+        assert!(one(r#"{"id":null,"name":7,"left":"A","right":"B"}"#).is_none());
+        // Missing devices are fine, also both; a profile may be saved half set up.
+        assert!(one(r#"{"id":null,"name":"x"}"#).is_some());
+    }
+
+    #[test]
+    fn profile_save_left_and_right_must_differ() {
+        let one = |l: &str, r: &str| parsed(&format!(r#"[{{"id":null,"name":"x","left":"{l}","right":"{r}"}}]"#), "0");
+        assert!(one("Kulaklık (EarPods)", "Kulaklık (EarPods)").is_none());
+        assert!(one("Kulaklık (EarPods)", "earpods").is_none(), "one selects the other's device");
+        assert!(one("Kulaklık (EarPods)", "Kulaklıklar (Phonak)").is_some());
+        assert!(one("", "").is_some(), "no device is not the same device");
+    }
+
+    #[test]
+    fn profile_save_count_and_active_index_are_checked() {
+        let entry = r#"{"id":null,"name":"x","left":"A","right":"B"}"#;
+        let list = |n: usize| format!("[{}]", vec![entry; n].join(","));
+        assert!(parsed("[]", "0").is_none(), "at least one profile");
+        assert!(parsed(&list(1), "0").is_some());
+        assert!(parsed(&list(8), "7").is_some());
+        assert!(parsed(&list(9), "0").is_none(), "at most eight");
+        assert!(parsed(&list(2), "2").is_none());
+        assert!(parsed(&list(2), "-1").is_none());
+        assert!(parsed(&list(2), "1.5").is_none());
+        assert!(parsed(&list(2), r#""1""#).is_none());
+        assert!(parse_profile_save(r#"{"profiles":[{"name":"x"}]}"#).is_none(), "no active");
+        assert!(parse_profile_save(r#"{"active":0}"#).is_none());
+        assert!(parse_profile_save("[]").is_none());
+        assert!(parse_profile_save("").is_none());
+    }
+
+    #[test]
+    fn a_known_id_keeps_its_calibration_and_takes_the_new_name_and_devices() {
+        let save = parsed(
+            r#"[{"id":"p3","name":"Yeni","left":"Phonak","right":"Hoparlör"},{"id":"p1","name":"EV","left":"Phonak","right":"EarPods"}]"#,
+            "1",
+        )
+        .unwrap();
+        let (list, active) = apply_profile_save(&stored(), "Sink", &save).unwrap();
+        assert_eq!(active, "p1");
+        assert_eq!(list.len(), 2);
+        // Order follows the message.
+        assert_eq!(list[0], Profile { offset_ms: -40, ..Profile::new("p3", "Yeni", "Phonak", "Hoparlör") });
+        assert_eq!(list[1], stored()[0]);
+    }
+
+    #[test]
+    fn a_null_id_makes_a_new_profile_with_default_calibration_and_a_fresh_id() {
+        let save = parsed(
+            r#"[{"id":"p1","name":"EV","left":"Phonak","right":"EarPods"},{"id":null,"name":"Yeni","left":"A","right":"B"},{"id":null,"name":"","left":null,"right":null}]"#,
+            "1",
+        )
+        .unwrap();
+        let (list, active) = apply_profile_save(&stored(), "Sink", &save).unwrap();
+        // p3 is deleted but still counts, so the numbering goes on from it.
+        assert_eq!((list[1].id.as_str(), list[2].id.as_str()), ("p4", "p5"));
+        assert_eq!(list[1], Profile::new("p4", "Yeni", "A", "B"));
+        assert_eq!(list[2].name, "PROFİL 3");
+        assert_eq!(active, "p4");
+        assert_eq!((list[1].offset_ms, list[1].mono, list[1].vol_left, list[1].vol_right), (0, true, 100, 100));
+    }
+
+    #[test]
+    fn stored_profiles_missing_from_the_message_are_deleted_and_an_unknown_id_is_new() {
+        let save = parsed(r#"[{"id":"zzz","name":"Yeni","left":"A","right":"B"}]"#, "0").unwrap();
+        let (list, active) = apply_profile_save(&stored(), "Sink", &save).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].id.as_str(), active.as_str()), ("p4", "p4"));
+        // First launch: nothing stored yet.
+        let (list, active) = apply_profile_save(&[], "Sink", &save).unwrap();
+        assert_eq!((list[0].id.as_str(), active.as_str()), ("p1", "p1"));
+    }
+
+    #[test]
+    fn the_sink_device_and_a_repeated_id_make_the_save_invalid() {
+        let sink = parsed(r#"[{"id":null,"name":"x","left":"Hoparlör (Steam Streaming Speakers)","right":"B"}]"#, "0").unwrap();
+        assert_eq!(apply_profile_save(&stored(), "steam", &sink), None);
+        let right = parsed(r#"[{"id":null,"name":"x","left":"Phonak","right":"Hoparlör (Steam Streaming Speakers)"}]"#, "0").unwrap();
+        assert_eq!(apply_profile_save(&stored(), "Steam", &right), None);
+        assert!(apply_profile_save(&stored(), "", &right).is_some(), "no sink chosen: nothing is refused");
+        let twice = parsed(r#"[{"id":"p1","name":"a","left":"A","right":"B"},{"id":"p1","name":"b","left":"C","right":"D"}]"#, "0").unwrap();
+        assert_eq!(apply_profile_save(&stored(), "Sink", &twice), None);
+    }
+
+    #[test]
+    fn state_carries_profiles_with_resolved_device_names() {
+        let devices = names(&["Kulaklıklar (L-Phonak işitme cihazı)", "Kulaklık (EarPods)"]);
+        let s = Settings { profiles: stored(), active_profile: Some("p3".into()), ..settings() };
+        let v = state_json(&s, false, false, None, Some(&devices));
+        assert_eq!(v["setup"], false);
+        assert_eq!(v["profile"], "p3");
+        let list = v["profiles"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["id"], "p1");
+        assert_eq!(list[0]["name"], "EV");
+        assert_eq!(list[0]["left"], "Kulaklıklar (L-Phonak işitme cihazı)", "needle resolved to the full name");
+        assert_eq!(list[0]["right"], "Kulaklık (EarPods)");
+        assert_eq!(list[1]["left"], "JBL", "not connected: the stored text");
+        // No list read yet: the stored text; an empty ear is null.
+        let v = state_json(&Settings { profiles: vec![Profile::new("p1", "EV", "", "EarPods")], ..s.clone() }, false, false, None, None);
+        assert_eq!((v["profiles"][0]["left"].clone(), v["profiles"][0]["right"].clone()), (Value::Null, "EarPods".into()));
+    }
+
+    #[test]
+    fn state_without_profiles_asks_for_setup() {
+        let v = state_json(&settings(), false, false, None, None);
+        assert_eq!(v["setup"], true);
+        assert_eq!(v["profile"], Value::Null);
+        assert_eq!(v["profiles"], json!([]));
+    }
+
+    #[test]
+    fn device_list_entries_carry_the_bluetooth_state_and_the_label() {
+        let paired = vec![
+            PairedDevice { name: "L-Phonak işitme cihazı".into(), connected: true },
+            PairedDevice { name: "JBL Flip 4".into(), connected: false },
+        ];
+        let devices = names(&[
+            "Kulaklıklar (L-Phonak işitme cihazı)",
+            "Kulaklık (EarPods)",
+            "Hoparlör (JBL Flip 4)",
+            "Hoparlör (Steam Streaming Speakers)",
+        ]);
+        let list = picker_entries(&devices, &paired, "Steam");
+        let want = |name: &str, bt: Option<bool>, label: &str| PickerDevice { name: name.into(), bt, label: label.into() };
+        assert_eq!(
+            list,
+            vec![
+                want("Kulaklıklar (L-Phonak işitme cihazı)", Some(true), "L-Phonak işitme cihazı"),
+                want("Kulaklık (EarPods)", None, "EarPods"),
+                want("Hoparlör (JBL Flip 4)", Some(false), "JBL Flip 4"),
+            ],
+            "the sink is not listed"
+        );
+        let json: Value = serde_json::from_str(&picker_json(&list)).unwrap();
+        assert_eq!(json[1], json!({ "name": "Kulaklık (EarPods)", "bt": null, "label": "EarPods" }));
+        assert_eq!(json[2]["bt"], false);
+        // A link going down changes the list, which is what makes the host push it again.
+        let down = vec![PairedDevice { name: "L-Phonak işitme cihazı".into(), connected: false }];
+        assert_ne!(picker_entries(&devices, &down, "Steam"), list);
     }
 
     #[test]

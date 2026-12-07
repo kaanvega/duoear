@@ -6,11 +6,59 @@
 //! files written by older versions still load. Unknown or malformed lines are
 //! ignored and the affected setting keeps its default (or, for
 //! [`Settings::parse_with`] / [`load_with`], the value of the base settings).
+//!
+//! Profiles (a device pair with its own delay, volumes and channel mode) are
+//! `profile.<id>.<field>` lines plus `active_profile=<id>`. The plain keys
+//! above always hold the active profile's values, so a build that knows
+//! nothing about profiles (it ignores the unknown keys) still reads a working
+//! configuration.
 
 use crate::engine::Ctl;
 use crate::{DEFAULT_A, DEFAULT_B, DEFAULT_SRC};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
+
+/// Most profiles that can exist at once.
+pub const MAX_PROFILES: usize = 8;
+/// Longest profile name, in characters.
+pub const MAX_PROFILE_NAME: usize = 24;
+
+/// The name a profile gets when it has none; `n` counts from 1.
+pub fn default_profile_name(n: usize) -> String {
+    format!("PROFİL {n}")
+}
+
+/// A device pair with the calibration that belongs to it (the delay depends on
+/// the pair). The left ear is output B, the right ear is output A.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    /// Name needle of the left ear (output B). Empty means "no device".
+    pub left: String,
+    /// Name needle of the right ear (output A). Empty means "no device".
+    pub right: String,
+    pub offset_ms: i32,
+    pub mono: bool,
+    pub vol_left: i32,
+    pub vol_right: i32,
+}
+
+impl Profile {
+    /// A profile with the default calibration (no delay, full volume, mono).
+    pub fn new(id: &str, name: &str, left: &str, right: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            left: left.into(),
+            right: right.into(),
+            offset_ms: 0,
+            mono: true,
+            vol_left: 100,
+            vol_right: 100,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -31,6 +79,11 @@ pub struct Settings {
     /// Tray GUI: the delay is locked once it is calibrated, so nothing (UI,
     /// hotkeys) can change it by accident.
     pub locked: bool,
+    /// Saved device pairs; empty on first launch. While one is active, the live
+    /// calibration and device fields above mirror it.
+    pub profiles: Vec<Profile>,
+    /// Id of the active entry of `profiles`.
+    pub active_profile: Option<String>,
 }
 
 impl Default for Settings {
@@ -45,6 +98,8 @@ impl Default for Settings {
             manage_default_device: false,
             enabled: true,
             locked: false,
+            profiles: Vec::new(),
+            active_profile: None,
         }
     }
 }
@@ -76,11 +131,13 @@ pub fn load() -> Settings {
 /// their value from `base` instead of from [`Settings::default`]. The tray GUI
 /// uses this to default `manage_default_device` to on while the console front
 /// end keeps its default of off.
+///
+/// A missing file is a first launch and gets no profile, even when the built-in
+/// defaults name devices; an existing file without profiles (an installation
+/// from before profiles) gets one made from its current values.
 pub fn load_with(base: Settings) -> Settings {
-    path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|text| Settings::parse_with(&text, base.clone()))
-        .unwrap_or(base)
+    let text = path().and_then(|p| std::fs::read_to_string(p).ok());
+    Settings::from_file_text(text.as_deref(), base)
 }
 
 /// Settings values live on one line, so line breaks cannot be stored.
@@ -93,15 +150,142 @@ impl Settings {
         Self::parse_with(text, Self::default())
     }
 
+    /// The settings for the file content `text` (`None`: there is no file) on
+    /// top of `base`, with the profile migration applied. Pure, so the load
+    /// decisions can be tested without the file system.
+    pub fn from_file_text(text: Option<&str>, base: Self) -> Self {
+        match text {
+            None => base,
+            Some(text) => {
+                let mut s = Self::parse_with(text, base);
+                s.migrate_legacy();
+                s
+            }
+        }
+    }
+
+    /// A settings file from before profiles has none: make one profile named
+    /// `PROFİL 1` from the current values and activate it. Does nothing when
+    /// profiles exist or no device is configured.
+    pub fn migrate_legacy(&mut self) {
+        if !self.profiles.is_empty() || (self.a.trim().is_empty() && self.b.trim().is_empty()) {
+            return;
+        }
+        self.profiles.push(Profile {
+            id: "p1".into(),
+            name: default_profile_name(1),
+            left: self.b.clone(),
+            right: self.a.clone(),
+            offset_ms: self.offset_ms,
+            mono: self.mono,
+            vol_left: self.vol[1],
+            vol_right: self.vol[0],
+        });
+        self.active_profile = Some("p1".into());
+    }
+
+    /// The active profile, if there is one.
+    pub fn active(&self) -> Option<&Profile> {
+        let id = self.active_profile.as_deref()?;
+        self.profiles.iter().find(|p| p.id == id)
+    }
+
+    /// Copies the active profile's devices and calibration into the live
+    /// fields. Without an active profile nothing changes.
+    pub fn copy_active_to_live(&mut self) {
+        let Some(p) = self.active().cloned() else { return };
+        self.offset_ms = p.offset_ms;
+        self.mono = p.mono;
+        self.vol = [p.vol_right, p.vol_left];
+        self.a = p.right;
+        self.b = p.left;
+    }
+
+    /// Makes the profile `id` the active one and loads its values into the live
+    /// fields. False (nothing changed) when there is no such profile.
+    pub fn activate(&mut self, id: &str) -> bool {
+        if !self.profiles.iter().any(|p| p.id == id) {
+            return false;
+        }
+        self.active_profile = Some(id.to_string());
+        self.copy_active_to_live();
+        true
+    }
+
+    /// Copies the live delay, channel mode and volumes into the active profile.
+    pub fn sync_active_calibration(&mut self) {
+        let (offset_ms, mono, vol) = (self.offset_ms, self.mono, self.vol);
+        let Some(id) = self.active_profile.clone() else { return };
+        if let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
+            p.offset_ms = offset_ms;
+            p.mono = mono;
+            p.vol_left = vol[1];
+            p.vol_right = vol[0];
+        }
+    }
+
+    /// Copies the live ear devices into the active profile.
+    pub fn sync_active_devices(&mut self) {
+        let (right, left) = (self.a.clone(), self.b.clone());
+        let Some(id) = self.active_profile.clone() else { return };
+        if let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
+            p.right = right;
+            p.left = left;
+        }
+    }
+
+    /// Keeps the profile list usable: at most [`MAX_PROFILES`], every name
+    /// set, and an active id that exists (the first profile when it does not).
+    fn normalize_profiles(&mut self) {
+        self.profiles.truncate(MAX_PROFILES);
+        for (i, p) in self.profiles.iter_mut().enumerate() {
+            if p.name.trim().is_empty() {
+                p.name = default_profile_name(i + 1);
+            }
+        }
+        let known = self.active().is_some();
+        if !known {
+            self.active_profile = self.profiles.first().map(|p| p.id.clone());
+        }
+    }
+
     /// Parses `text` on top of `base`: only keys present and valid in the text
     /// change anything.
     pub fn parse_with(text: &str, base: Self) -> Self {
         let mut s = base;
+        let mut profiles: Vec<Profile> = Vec::new();
+        let mut active = None;
         let text = text.trim_start_matches('\u{feff}');
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
             let value = value.trim();
             match key.trim() {
+                "active_profile" if !value.is_empty() => active = Some(value.to_string()),
+                key if key.starts_with("profile.") => {
+                    // `profile.<id>.<field>`; the id may itself contain dots.
+                    let Some((id, field)) = key["profile.".len()..].rsplit_once('.') else { continue };
+                    if id.is_empty() {
+                        continue;
+                    }
+                    let at = match profiles.iter().position(|p| p.id == id) {
+                        Some(at) => at,
+                        None => {
+                            profiles.push(Profile::new(id, "", "", ""));
+                            profiles.len() - 1
+                        }
+                    };
+                    let p = &mut profiles[at];
+                    match field {
+                        "name" => p.name = value.chars().take(MAX_PROFILE_NAME).collect(),
+                        "left" => p.left = value.into(),
+                        "right" => p.right = value.into(),
+                        "offset_ms" => p.offset_ms = value.parse().unwrap_or(p.offset_ms),
+                        "vol_left" => p.vol_left = value.parse().unwrap_or(p.vol_left),
+                        "vol_right" => p.vol_right = value.parse().unwrap_or(p.vol_right),
+                        "mono" => p.mono = value.parse().unwrap_or(p.mono),
+                        _ => {}
+                    }
+                }
                 "offset_ms" => s.offset_ms = value.parse().unwrap_or(s.offset_ms),
                 "mono" => s.mono = value.parse().unwrap_or(s.mono),
                 "vol_a" => s.vol[0] = value.parse().unwrap_or(s.vol[0]),
@@ -119,11 +303,24 @@ impl Settings {
                 _ => {}
             }
         }
+        if !profiles.is_empty() {
+            s.profiles = profiles;
+        }
+        if active.is_some() {
+            s.active_profile = active;
+        }
+        if s.profiles.is_empty() {
+            s.active_profile = None;
+        } else {
+            s.normalize_profiles();
+            // The active profile is the truth; the plain keys only mirror it.
+            s.copy_active_to_live();
+        }
         s
     }
 
     pub fn to_text(&self) -> String {
-        format!(
+        let mut text = format!(
             "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nenabled={}\nlocked={}\n",
             self.offset_ms,
             self.mono,
@@ -135,7 +332,24 @@ impl Settings {
             self.manage_default_device,
             self.enabled,
             self.locked,
-        )
+        );
+        if let Some(id) = &self.active_profile {
+            text.push_str(&format!("active_profile={}\n", one_line(id)));
+        }
+        for p in &self.profiles {
+            let id = one_line(&p.id);
+            text.push_str(&format!(
+                "profile.{id}.name={}\nprofile.{id}.left={}\nprofile.{id}.right={}\nprofile.{id}.offset_ms={}\nprofile.{id}.vol_left={}\nprofile.{id}.vol_right={}\nprofile.{id}.mono={}\n",
+                one_line(&p.name),
+                one_line(&p.left),
+                one_line(&p.right),
+                p.offset_ms,
+                p.vol_left,
+                p.vol_right,
+                p.mono,
+            ));
+        }
+        text
     }
 
     /// Settings with the live calibration taken from `ctl` and defaults for the rest.
@@ -146,11 +360,12 @@ impl Settings {
     }
 
     /// Copies the live calibration (offset, mono, volumes) from `ctl`, leaving
-    /// the device choices alone.
+    /// the device choices alone. The active profile follows.
     pub fn update_from_ctl(&mut self, ctl: &Ctl) {
         self.offset_ms = ctl.offset_ms.load(Relaxed);
         self.mono = ctl.mono.load(Relaxed);
         self.vol = [ctl.vol[0].load(Relaxed), ctl.vol[1].load(Relaxed)];
+        self.sync_active_calibration();
     }
 
     pub fn apply(&self, ctl: &Ctl) {
@@ -187,6 +402,7 @@ mod tests {
             manage_default_device: true,
             enabled: false,
             locked: true,
+            ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -278,5 +494,185 @@ mod tests {
         s.update_from_ctl(&ctl);
         assert_eq!(s.offset_ms, 77);
         assert_eq!(s.b, "Other");
+    }
+    // ---- profiles ----
+
+    fn two_profiles() -> Settings {
+        let mut s = Settings {
+            src: "Realtek".into(),
+            profiles: vec![
+                Profile { offset_ms: 195, mono: false, vol_left: 90, vol_right: 110, ..Profile::new("p1", "EV", "Phonak", "EarPods") },
+                Profile { offset_ms: -40, ..Profile::new("p2", "SALON", "JBL", "") },
+            ],
+            active_profile: Some("p2".into()),
+            ..Settings::default()
+        };
+        s.copy_active_to_live();
+        s
+    }
+
+    #[test]
+    fn profiles_round_trip_and_the_plain_keys_mirror_the_active_one() {
+        let s = two_profiles();
+        let text = s.to_text();
+        assert_eq!(Settings::parse(&text), s);
+        // An older build reads only these keys: they hold the active profile (p2).
+        assert!(text.contains("offset_ms=-40
+"));
+        assert!(text.contains("device_b=JBL
+"));
+        assert!(text.contains("active_profile=p2
+"));
+        assert!(text.contains("profile.p1.name=EV
+"));
+        assert!(text.contains("profile.p1.vol_right=110
+"));
+        assert!(text.contains("profile.p1.mono=false
+"));
+    }
+
+    #[test]
+    fn unknown_and_malformed_keys_are_ignored() {
+        // The catch-all arm is also what a build from before profiles does with
+        // every profile key.
+        let s = Settings::parse("future_key=1
+profile.=x
+profile.p1=y
+active_profile=
+offset_ms=33
+");
+        assert_eq!(s.offset_ms, 33);
+        assert_eq!(s.vol, [100, 100]);
+        assert_eq!(s.active_profile, None, "an active id without profiles means nothing");
+        assert!(s.profiles.is_empty());
+    }
+
+    #[test]
+    fn the_active_profile_wins_over_the_plain_keys() {
+        let s = Settings::parse("offset_ms=1
+device_a=Old
+active_profile=p1
+profile.p1.offset_ms=77
+profile.p1.right=New
+profile.p1.left=
+profile.p1.vol_left=60
+");
+        assert_eq!((s.offset_ms, s.a.as_str(), s.b.as_str(), s.vol), (77, "New", "", [100, 60]));
+        assert_eq!(s.profiles[0].name, "PROFİL 1", "no name: the numbered default");
+    }
+
+    #[test]
+    fn unknown_or_missing_active_id_falls_back_to_the_first_profile() {
+        let s = Settings::parse("active_profile=nope
+profile.a.name=A
+profile.b.name=B
+");
+        assert_eq!(s.active_profile.as_deref(), Some("a"));
+        let s = Settings::parse("profile.b.name=B
+profile.a.name=A
+");
+        assert_eq!(s.active_profile.as_deref(), Some("b"), "file order, not id order");
+        // An active id without any profile means nothing.
+        assert_eq!(Settings::parse("active_profile=p1
+").active_profile, None);
+    }
+
+    #[test]
+    fn damaged_profile_values_keep_the_profile_defaults_and_extra_profiles_are_dropped() {
+        let s = Settings::parse("profile.p1.offset_ms=abc
+profile.p1.mono=maybe
+profile.p1.vol_left=x
+");
+        let p = &s.profiles[0];
+        assert_eq!((p.offset_ms, p.mono, p.vol_left, p.vol_right), (0, true, 100, 100));
+        let many: String = (0..12).map(|i| format!("profile.p{i}.name=N{i}
+")).collect();
+        assert_eq!(Settings::parse(&many).profiles.len(), MAX_PROFILES);
+    }
+
+    #[test]
+    fn profile_names_are_flattened_and_capped_when_stored() {
+        let s = Settings { profiles: vec![Profile::new("p1", "a
+b", "", "x")], active_profile: Some("p1".into()), ..Settings::default() };
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.profiles[0].name, "a b");
+        let long = format!("profile.p1.name={}
+", "x".repeat(40));
+        assert_eq!(Settings::parse(&long).profiles[0].name.chars().count(), MAX_PROFILE_NAME);
+    }
+
+    #[test]
+    fn an_existing_file_without_profiles_gets_profil_1_from_its_current_values() {
+        let text = "offset_ms=185
+mono=false
+vol_a=90
+vol_b=110
+device_a=EarPods
+device_b=Phonak
+";
+        let s = Settings::from_file_text(Some(text), Settings::default());
+        assert_eq!(s.profiles.len(), 1);
+        let p = &s.profiles[0];
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.left.as_str(), p.right.as_str()), ("p1", "PROFİL 1", "Phonak", "EarPods"));
+        assert_eq!((p.offset_ms, p.mono, p.vol_left, p.vol_right), (185, false, 110, 90), "left = B, right = A");
+        assert_eq!(s.active_profile.as_deref(), Some("p1"));
+        // Saving and loading again does not add a second one.
+        assert_eq!(Settings::from_file_text(Some(&s.to_text()), Settings::default()), s);
+    }
+
+    #[test]
+    fn a_missing_file_is_a_first_launch_even_though_the_defaults_name_devices() {
+        let base = Settings { manage_default_device: true, ..Settings::default() };
+        assert!(!base.a.is_empty());
+        let s = Settings::from_file_text(None, base.clone());
+        assert!(s.profiles.is_empty());
+        assert_eq!(s.active_profile, None);
+        assert_eq!(s, base);
+    }
+
+    #[test]
+    fn nothing_to_migrate_without_a_device() {
+        let mut s = Settings { a: String::new(), b: "  ".into(), ..Settings::default() };
+        s.migrate_legacy();
+        assert!(s.profiles.is_empty());
+    }
+
+    #[test]
+    fn activating_copies_the_profile_to_the_live_fields() {
+        let mut s = two_profiles();
+        assert!(s.activate("p1"));
+        assert_eq!((s.offset_ms, s.mono, s.vol), (195, false, [110, 90]));
+        assert_eq!((s.a.as_str(), s.b.as_str()), ("EarPods", "Phonak"));
+        assert_eq!(s.active_profile.as_deref(), Some("p1"));
+        let before = s.clone();
+        assert!(!s.activate("nope"));
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn live_changes_update_only_the_active_profile() {
+        let mut s = two_profiles();
+        s.offset_ms = 12;
+        s.vol = [70, 80];
+        s.mono = false;
+        s.sync_active_calibration();
+        let (p1, p2) = (&s.profiles[0], &s.profiles[1]);
+        assert_eq!((p1.offset_ms, p1.vol_right), (195, 110), "p1 is untouched");
+        assert_eq!((p2.offset_ms, p2.vol_right, p2.vol_left, p2.mono), (12, 70, 80, false));
+        s.a = "Wired".into();
+        s.b = "Aid".into();
+        s.sync_active_devices();
+        assert_eq!((s.profiles[1].right.as_str(), s.profiles[1].left.as_str()), ("Wired", "Aid"));
+        assert_eq!(s.profiles[0].left, "Phonak");
+    }
+
+    #[test]
+    fn update_from_ctl_updates_the_active_profile() {
+        let ctl = Ctl::default();
+        ctl.offset_ms.store(99, Relaxed);
+        let mut s = two_profiles();
+        s.update_from_ctl(&ctl);
+        assert_eq!(s.profiles[1].offset_ms, 99);
+        assert_eq!(s.profiles[0].offset_ms, 195);
     }
 }

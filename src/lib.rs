@@ -21,7 +21,7 @@ pub use engine::Ctl;
 pub use session::{
     list_output_devices, DeviceState, DeviceStatus, Session, SessionConfig, Status,
 };
-pub use settings::Settings;
+pub use settings::{Profile, Settings};
 
 #[cfg(target_os = "macos")]
 pub const DEFAULT_SRC: &str = "BlackHole";

@@ -9,6 +9,7 @@
 use crate::autostart;
 use crate::log;
 use crate::model::{self, Role};
+use duoear::bluetooth::PairedDevice;
 use duoear::{Session, SessionConfig, Settings, Status};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -56,6 +57,11 @@ pub struct Core {
     /// Output device names for the tray's device menus; `None` until first listed.
     pub devices: Option<Vec<String>>,
     pub devices_loading: bool,
+    /// Bluetooth devices Windows remembers, read together with `devices`.
+    pub paired: Vec<PairedDevice>,
+    /// The tray's "Kurulum…" asked the page to open its setup screen; the pump
+    /// does it as soon as the page is ready.
+    pub setup_requested: bool,
     /// "Start with Windows" is on. Read from the registry at startup and after
     /// each change, never in the pump.
     pub autostart: bool,
@@ -64,6 +70,24 @@ pub struct Core {
 impl Core {
     fn mark_dirty(&mut self) {
         self.dirty_since = Some(Instant::now());
+    }
+
+    /// The devices as `(sink, a, b)`, to tell afterwards whether they changed.
+    fn devices_now(&self) -> (String, String, String) {
+        (self.settings.src.clone(), self.settings.a.clone(), self.settings.b.clone())
+    }
+
+    /// Carries the live values into the running session after a profile change
+    /// (a saved list or an activation): the devices when they differ from
+    /// `before`, then delay, volumes and channel mode. Marks the settings for saving.
+    fn apply_live(&mut self, before: &(String, String, String)) {
+        if &self.devices_now() != before {
+            if let Some(s) = &self.session {
+                s.set_devices(&self.settings.src, &self.settings.a, &self.settings.b);
+            }
+        }
+        self.push_to_ctl();
+        self.mark_dirty();
     }
 
     /// Copies the live controls into the running session, if any.
@@ -84,6 +108,12 @@ pub struct Shared {
 impl Shared {
     pub fn new(waker: Waker, mut settings: Settings) -> Arc<Self> {
         settings.offset_ms = model::clamp_offset(settings.offset_ms);
+        for p in &mut settings.profiles {
+            p.offset_ms = model::clamp_offset(p.offset_ms);
+            p.vol_left = model::clamp_vol(p.vol_left);
+            p.vol_right = model::clamp_vol(p.vol_right);
+        }
+        settings.copy_active_to_live();
         settings.vol = [model::clamp_vol(settings.vol[0]), model::clamp_vol(settings.vol[1])];
         let shared = Arc::new(Shared {
             core: Mutex::new(Core {
@@ -98,6 +128,8 @@ impl Shared {
                 dirty_since: None,
                 devices: None,
                 devices_loading: false,
+                paired: Vec::new(),
+                setup_requested: false,
                 autostart: false,
             }),
             waker,
@@ -236,6 +268,7 @@ impl Shared {
             return false;
         }
         c.settings.offset_ms = model::clamp_offset(ms);
+        c.settings.sync_active_calibration();
         c.push_to_ctl();
         c.mark_dirty();
         drop(c);
@@ -282,6 +315,7 @@ impl Shared {
     pub fn set_mono(&self, mono: bool) {
         let mut c = self.lock();
         c.settings.mono = mono;
+        c.settings.sync_active_calibration();
         c.push_to_ctl();
         c.mark_dirty();
         drop(c);
@@ -291,6 +325,7 @@ impl Shared {
     pub fn set_vol(&self, idx: usize, percent: i32) {
         let mut c = self.lock();
         c.settings.vol[idx] = model::clamp_vol(percent);
+        c.settings.sync_active_calibration();
         c.push_to_ctl();
         c.mark_dirty();
         drop(c);
@@ -312,6 +347,7 @@ impl Shared {
         c.settings.src = src;
         c.settings.a = a;
         c.settings.b = b;
+        c.settings.sync_active_devices();
         if let Some(s) = &c.session {
             s.set_devices(&c.settings.src, &c.settings.a, &c.settings.b);
         }
@@ -321,39 +357,84 @@ impl Shared {
     }
 
     /// Uses `name` (a full device name, or "" for none) for one role and keeps
-    /// the other two as they are.
+    /// the other two as they are. For an ear, the other ear takes over this
+    /// ear's device when `name` was its device (a swap), and the sink's device
+    /// is refused. The active profile follows (see [`Shared::set_devices`]).
     pub fn choose_device(&self, role: Role, name: String) {
-        let (mut src, mut a, mut b) = {
-            let c = self.lock();
-            (c.settings.src.clone(), c.settings.a.clone(), c.settings.b.clone())
-        };
-        match role {
-            Role::Right => a = name,
-            Role::Left => b = name,
-            Role::Sink => src = name,
-        }
-        log::event(&format!("devices: sink={src:?} right={a:?} left={b:?}"));
-        self.set_devices(src, a, b);
-    }
-
-    /// The UI put the output device `name` in the ear with backend index `idx`.
-    /// The other ear takes over this ear's device when `name` was its device
-    /// (a swap); the sink's device is refused. Logs what it did or why not.
-    pub fn assign_ear(&self, idx: usize, name: String) {
         let (src, a, b) = {
             let c = self.lock();
             (c.settings.src.clone(), c.settings.a.clone(), c.settings.b.clone())
         };
+        let idx = match role {
+            Role::Sink => {
+                log::event(&format!("devices: sink={name:?} right={a:?} left={b:?}"));
+                self.set_devices(name, a, b);
+                return;
+            }
+            Role::Right => model::IDX_RIGHT,
+            Role::Left => model::IDX_LEFT,
+        };
         match model::assign_ear(&a, &b, &src, idx, &name) {
             Some((new_a, new_b)) => {
-                log::event(&format!("ui: ear {} -> {name:?}: right={new_a:?} left={new_b:?}", ear_word(idx)));
+                log::event(&format!("devices: {} ear -> {name:?}: right={new_a:?} left={new_b:?}", ear_word(idx)));
                 self.set_devices(src, new_a, new_b);
             }
             None if duoear::session::name_matches(&name, &src) => {
-                log::event(&format!("ui: {name:?} for {} ear refused: it is the audio source", ear_word(idx)));
+                log::event(&format!("devices: {name:?} for {} ear refused: it is the audio source", ear_word(idx)));
             }
-            None => log::event(&format!("ui: {name:?} is already in the {} ear", ear_word(idx))),
+            None => log::event(&format!("devices: {name:?} is already in the {} ear", ear_word(idx))),
         }
+    }
+
+    // ---- profiles -------------------------------------------------------
+
+    /// Makes the profile `id` the active one: its devices, delay, volumes and
+    /// channel mode become the live values and reach the running session. The
+    /// delay lock only guards manual changes, so it does not stop this.
+    pub fn activate_profile(&self, id: &str) {
+        let mut c = self.lock();
+        if c.quitting {
+            return;
+        }
+        let before = c.devices_now();
+        if !c.settings.activate(id) {
+            drop(c);
+            log::event(&format!("profile {id:?} activation refused: no such profile"));
+            return;
+        }
+        c.apply_live(&before);
+        drop(c);
+        log::event(&format!("profile {id:?} activated"));
+        self.repaint();
+    }
+
+    /// Carries out a `profile:save` message (`None`: it was invalid). An invalid
+    /// message, or one that puts the audio source in an ear, changes nothing.
+    pub fn save_profiles(&self, save: Option<model::ProfileSave>) {
+        let mut c = self.lock();
+        if c.quitting {
+            return;
+        }
+        let outcome = save.and_then(|s| model::apply_profile_save(&c.settings.profiles, &c.settings.src, &s));
+        let Some((profiles, active)) = outcome else {
+            drop(c);
+            log::event("profile save refused: invalid message");
+            return;
+        };
+        let before = c.devices_now();
+        let count = profiles.len();
+        c.settings.profiles = profiles;
+        c.settings.activate(&active);
+        c.apply_live(&before);
+        drop(c);
+        log::event(&format!("profiles saved: {count}, active {active:?}"));
+        self.repaint();
+    }
+
+    /// Shows the window and has the page open its setup screen.
+    pub fn open_setup(&self) {
+        self.lock().setup_requested = true;
+        self.show_window();
     }
 
     pub fn set_manage_default(&self, on: bool) {
@@ -395,7 +476,8 @@ impl Shared {
         c.status = c.session.as_ref().map(|s| s.status());
     }
 
-    /// Lists output devices on a helper thread (COM calls; keeps the UI free).
+    /// Lists output devices and the Bluetooth link states on a helper thread
+    /// (COM calls; keeps the UI free).
     pub fn refresh_devices(self: &Arc<Self>) {
         {
             let mut c = self.lock();
@@ -409,8 +491,11 @@ impl Shared {
             let mut names = duoear::list_output_devices();
             names.sort();
             names.dedup();
+            // The Bluetooth lookup takes a few ms, so it is done here too.
+            let paired = duoear::bluetooth::paired_devices();
             let mut c = me.lock();
             c.devices = Some(names);
+            c.paired = paired;
             c.devices_loading = false;
             drop(c);
             me.repaint();
