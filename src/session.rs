@@ -22,6 +22,7 @@
 //! picked up again when it returns. While B is missing A plays with no added
 //! delay, and the other way round (see `Ctl::a_active` / `Ctl::b_active`).
 
+use crate::bluetooth::{self, PairedDevice};
 use crate::default_device::{self, DefaultGuard};
 use crate::engine::{self, Ctl, Queue, Reader};
 use crate::settings::Settings;
@@ -270,10 +271,11 @@ pub fn describe(cfg: Result<SupportedStreamConfig, DefaultStreamConfigError>) ->
 }
 
 /// Lists output and input devices as printable lines (name plus default format).
-pub fn describe_devices() -> Result<(Vec<String>, Vec<String>)> {
+/// Outputs are `(name, line)` pairs so callers can add per-device details.
+pub fn describe_devices() -> Result<(Vec<(String, String)>, Vec<String>)> {
     let outs = output_devices()?
         .iter()
-        .map(|(n, d)| format!("{n}  [{}]", describe(d.default_output_config())))
+        .map(|(n, d)| (n.clone(), format!("{n}  [{}]", describe(d.default_output_config()))))
         .collect();
     let ins = input_devices()?
         .iter()
@@ -358,6 +360,8 @@ struct Worker {
     status: Status,
     sink: Option<SinkSlot>,
     out: [Option<OutSlot>; 2],
+    /// Per output: the Bluetooth link was reported down on the previous tick.
+    link_was_down: [bool; 2],
     queues: [Queue; 2],
     guard: Option<DefaultGuard>,
     /// Windows: the sink endpoint's master controls, polled for mute.
@@ -379,6 +383,7 @@ impl Worker {
             status,
             sink: None,
             out: [None, None],
+            link_was_down: [false, false],
             queues: [new_queue(), new_queue()],
             guard: None,
             #[cfg(windows)]
@@ -392,6 +397,7 @@ impl Worker {
         self.status.b.needle = b.clone();
         self.src = src;
         self.needles = [a, b];
+        self.link_was_down = [false, false];
     }
 
     fn out_status(&mut self, idx: usize) -> &mut DeviceStatus {
@@ -418,8 +424,10 @@ impl Worker {
         let sink_name = find_device(&devices, &self.src).map(|(n, _)| n);
         self.update_default_device(sink_name.as_deref());
         self.update_sink(&devices, sink_name.as_deref());
+        // The audio API cannot see a lost Bluetooth link; this can.
+        let paired = bluetooth::paired_devices();
         for idx in 0..2 {
-            self.update_output(idx, &devices, sink_name.as_deref());
+            self.update_output(idx, &devices, sink_name.as_deref(), &paired);
         }
         self.status.default_device_managed = self.guard.is_some() && default_device::SUPPORTED;
         *lock(&self.shared) = self.status.clone();
@@ -482,10 +490,19 @@ impl Worker {
         }
     }
 
-    fn update_output(&mut self, idx: usize, devices: &[(String, Device)], sink_name: Option<&str>) {
+    fn update_output(
+        &mut self,
+        idx: usize,
+        devices: &[(String, Device)],
+        sink_name: Option<&str>,
+        paired: &[PairedDevice],
+    ) {
         let needle = self.needles[idx].clone();
         let resolved = find_device(devices, &needle);
         let resolved_name = resolved.as_ref().map(|(n, _)| n.clone());
+        // A Bluetooth output whose link is down (twice in a row) counts as absent.
+        let link = resolved_name.as_deref().and_then(|n| bluetooth::link_state(n, paired));
+        let link_down = bluetooth::confirmed_down(&mut self.link_was_down[idx], link);
         let sink_rate = self.sink.as_ref().map(|s| s.src_rate);
 
         // Why this output must not use the resolved device, if anything.
@@ -500,7 +517,8 @@ impl Worker {
         };
 
         if let Some(o) = &self.out[idx] {
-            let keep = conflict.is_none()
+            let keep = !link_down
+                && conflict.is_none()
                 && !o.failed.load(Relaxed)
                 && resolved_name.as_deref() == Some(o.name.as_str())
                 && sink_rate.map_or(true, |r| r == o.src_rate);
@@ -513,6 +531,7 @@ impl Worker {
         if self.out[idx].is_none() {
             let state = match (&resolved, conflict) {
                 (None, _) => DeviceState::Missing,
+                (Some(_), _) if link_down => DeviceState::Missing,
                 (Some(_), Some(c)) => DeviceState::Error(c),
                 (Some((name, dev)), None) => match sink_rate {
                     None => DeviceState::Error("yutak cihaz hazır değil, bekleniyor".into()),

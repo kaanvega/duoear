@@ -49,8 +49,13 @@ fn main() -> Result<()> {
     if args.list {
         let (outs, ins) = describe_devices()?;
         println!("Çıkış cihazları:");
-        for line in outs {
-            println!("  {line}");
+        let paired = duoear::bluetooth::paired_devices();
+        for (name, line) in outs {
+            match duoear::bluetooth::link_state(&name, &paired) {
+                Some(true) => println!("  {line}  Bluetooth: bağlı"),
+                Some(false) => println!("  {line}  Bluetooth: bağlı değil"),
+                None => println!("  {line}"),
+            }
         }
         println!("Giriş cihazları:");
         for line in ins {

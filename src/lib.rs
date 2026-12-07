@@ -6,6 +6,7 @@
 //! [`engine::Ctl`]. Front ends (the console binary `duoear-cli`, a future tray
 //! GUI) only start a session, poll its status and adjust the controls.
 
+pub mod bluetooth;
 pub mod default_device;
 pub mod engine;
 pub mod session;
