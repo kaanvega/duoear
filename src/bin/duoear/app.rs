@@ -1,383 +1,442 @@
-//! The eframe application: window contents plus the per-pass `logic` hook that
-//! keeps the tray in sync and carries out window commands, also while the
-//! window is hidden.
+//! The window: a frameless transparent tao window hosting the HTML UI
+//! (`ui/index.html`) in a wry webview, and the one event loop that keeps window,
+//! webview, tray and shared state in step.
+//!
+//! UI -> host messages (`window.ipc.postMessage`) arrive on the UI thread and
+//! are handled right in the webview's IPC callback (see [`handle_ipc`]); that
+//! callback never blocks. Everything else happens in [`App::pump`], which runs
+//! on every wake (any thread can wake the loop through [`Shared`]) and on a
+//! timer while the window is shown. While the window is hidden the loop just
+//! waits: whatever matters then (tray, hotkeys, second launch) arrives as a wake.
 
-use crate::autostart;
 use crate::hotkeys::{self, Hotkeys};
+use crate::icon;
+use crate::instance::Guard;
 use crate::log;
-use crate::model::{self, StatusLine, Tone};
+use crate::model::{self, Command};
 use crate::state::{Shared, WindowCmd};
-use crate::tray::Tray;
-use eframe::egui::{self, Color32, RichText};
+use crate::tray::{Tray, TrayView};
+use crate::Args;
+use duoear::Settings;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tao::dpi::LogicalSize;
+use tao::event::{Event, StartCause, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::window::{Icon, Window, WindowBuilder};
+use wry::{WebContext, WebView, WebViewBuilder};
 
-const GREEN: Color32 = Color32::from_rgb(46, 160, 67);
-const AMBER: Color32 = Color32::from_rgb(218, 148, 20);
-const RED: Color32 = Color32::from_rgb(214, 58, 58);
-const GREY: Color32 = Color32::from_rgb(140, 140, 140);
+#[cfg(windows)]
+use tao::platform::windows::WindowBuilderExtWindows;
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
 
-pub struct App {
-    shared: Arc<Shared>,
-    tray: Tray,
-    _hotkeys: Option<Hotkeys>,
-    /// Started with --minimized: hide again once the first frames are out.
-    start_hidden: bool,
-    frames: u32,
-    autostart_on: bool,
-    autostart_error: Option<String>,
+/// The finished UI, embedded in the exe.
+const HTML: &str = include_str!("../../../ui/index.html");
+
+/// Level push interval while the window is shown and a session runs.
+const LEVEL_EVERY: Duration = Duration::from_millis(16);
+/// Longest a status refresh is put off (hot-plug changes show up within this).
+const STATUS_EVERY: Duration = Duration::from_millis(250);
+/// Poll interval while the window is shown but there is nothing to meter.
+const IDLE_POLL: Duration = Duration::from_millis(250);
+
+/// Events sent into the event loop from other threads and from the IPC callback.
+#[derive(Debug, Clone, Copy)]
+enum UserEvent {
+    /// Something in the shared state changed: run the pump.
+    Wake,
+    /// The page sent `ready`.
+    UiReady,
+    /// The page's close button.
+    CloseButton,
 }
 
-impl App {
-    pub fn new(shared: Arc<Shared>, tray: Tray, hotkeys: Option<Hotkeys>, start_hidden: bool) -> Self {
-        let visible = !start_hidden;
-        shared.lock().window_visible = visible;
-        App {
-            shared,
-            tray,
-            _hotkeys: hotkeys,
-            start_hidden,
-            frames: 0,
-            autostart_on: autostart::SUPPORTED && autostart::is_enabled(),
-            autostart_error: None,
+/// Builds the window and the webview, then runs the event loop until the
+/// program quits. Returns only when the window or the webview could not be
+/// created (settings are saved and the session is stopped by then).
+pub fn run(settings: Settings, instance: Guard, args: &Args) {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let wake_proxy = proxy.clone();
+    let shared = Shared::new(
+        Box::new(move || {
+            let _ = wake_proxy.send_event(UserEvent::Wake);
+        }),
+        settings,
+    );
+
+    let window_builder = WindowBuilder::new()
+        .with_title("DuoEar")
+        .with_inner_size(LogicalSize::new(420.0, 700.0))
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_visible(!args.minimized)
+        .with_window_icon(Icon::from_rgba(icon::rgba(64, true), 64, 64).ok());
+    // The DWM shadow of an undecorated window would be drawn around the whole
+    // (transparent) window instead of around the UI panel.
+    #[cfg(windows)]
+    let window_builder = window_builder.with_undecorated_shadow(false);
+    let window = match window_builder.build(&event_loop) {
+        Ok(w) => Rc::new(w),
+        Err(e) => {
+            log::event(&format!("window could not be created: {e}"));
+            shared.shutdown();
+            return;
+        }
+    };
+
+    let data_dir = webview_data_dir();
+    if let Some(dir) = &data_dir {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut web_context = WebContext::new(data_dir);
+    let (ipc_window, ipc_shared, ipc_proxy) = (window.clone(), shared.clone(), proxy.clone());
+    let webview_builder = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_transparent(true)
+        .with_background_color((0, 0, 0, 0))
+        .with_devtools(cfg!(debug_assertions))
+        .with_hotkeys_zoom(false)
+        .with_html(HTML)
+        .with_ipc_handler(move |req| handle_ipc(req.body(), &ipc_window, &ipc_shared, &ipc_proxy));
+    #[cfg(windows)]
+    let webview_builder = webview_builder.with_default_context_menus(false).with_browser_accelerator_keys(false);
+    let webview = match webview_builder.build(&*window) {
+        Ok(w) => w,
+        Err(e) => {
+            log::event(&format!("webview could not be created: {e}"));
+            webview_missing_message();
+            shared.shutdown();
+            return;
+        }
+    };
+    log::event("webview created");
+
+    let mut app = App {
+        shared,
+        window,
+        webview,
+        _web_context: web_context,
+        instance,
+        tray: None,
+        hotkeys: None,
+        exit_after: args.exit_after,
+        start_tick: args.tick,
+        started_minimized: args.minimized,
+        ui_ready: false,
+        force_push: false,
+        last_state: None,
+        visible: false,
+        running: false,
+        level_active: false,
+        exiting: false,
+        last_status: Instant::now(),
+        next_level: Instant::now(),
+        script_errors: 0,
+        level_pushes: 0,
+        level_max: 0.0,
+    };
+    event_loop.run(move |event, _, control_flow| app.handle(event, control_flow));
+}
+
+/// WebView2 user data folder: `%LOCALAPPDATA%\duoear\webview` on Windows, else
+/// next to the settings.
+fn webview_data_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return Some(PathBuf::from(local).join("duoear").join("webview"));
+    }
+    duoear::settings::data_dir().map(|d| d.join("webview"))
+}
+
+/// Tells the user why there is no window (there is no console to print to).
+fn webview_missing_message() {
+    #[cfg(windows)]
+    {
+        use windows::core::w;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        unsafe {
+            MessageBoxW(
+                HWND::default(),
+                w!("DuoEar'ın çalışması için Microsoft Edge WebView2 Runtime gerekiyor. Lütfen yükleyip DuoEar'ı yeniden başlatın."),
+                w!("DuoEar"),
+                MB_OK | MB_ICONERROR,
+            );
         }
     }
 }
 
-/// Slightly larger text and a bit more air than egui's defaults.
-pub fn apply_style(ctx: &egui::Context) {
-    ctx.all_styles_mut(|style| {
-        for font in style.text_styles.values_mut() {
-            font.size *= 1.15;
+/// One message from the page. Runs on the UI thread inside the webview's
+/// callback, so it only flips state and wakes the loop; it never waits.
+fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoopProxy<UserEvent>) {
+    let Some(cmd) = model::parse_command(msg) else {
+        log::event(&format!("ui: ignored message {:?}", msg.chars().take(60).collect::<String>()));
+        return;
+    };
+    match cmd {
+        Command::Ready => {
+            let _ = proxy.send_event(UserEvent::UiReady);
         }
-        style.spacing.item_spacing = egui::vec2(8.0, 7.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-    });
+        Command::Offset(ms) => {
+            shared.set_offset(ms);
+        }
+        Command::Vol { idx, percent } => shared.set_vol(idx, percent),
+        Command::Stereo(on) => shared.set_mono(!on),
+        Command::Power(on) => shared.set_enabled(on),
+        Command::Tick(on) => shared.set_tick(on),
+        Command::Lock(on) => shared.set_locked(on),
+        Command::WinDrag => {
+            let _ = window.drag_window();
+        }
+        Command::WinMin => window.set_minimized(true),
+        Command::WinClose => {
+            let _ = proxy.send_event(UserEvent::CloseButton);
+        }
+    }
 }
 
-impl eframe::App for App {
-    /// Runs before every UI pass and, while the window is hidden, whenever a
-    /// repaint is requested (tray, hotkeys and helper threads all request one).
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.frames += 1;
-        self.shared.refresh_status();
+struct App {
+    shared: Arc<Shared>,
+    window: Rc<Window>,
+    webview: WebView,
+    /// Must outlive the webview.
+    _web_context: WebContext,
+    /// Keeps the single-instance lock; also hands us second-launch requests.
+    instance: Guard,
+    /// Created at `StartCause::Init`, on this thread.
+    tray: Option<Tray>,
+    hotkeys: Option<Hotkeys>,
+    exit_after: Option<u64>,
+    /// `--tick`: switch the test tick on as soon as the session runs.
+    start_tick: bool,
+    started_minimized: bool,
+    /// The page sent `ready`; nothing is pushed before.
+    ui_ready: bool,
+    /// Push the state even if it did not change (after `ready`).
+    force_push: bool,
+    /// The state JSON last pushed to the page.
+    last_state: Option<String>,
+    /// Window shown and not minimised (what `Core::window_visible` mirrors).
+    visible: bool,
+    /// A session exists (as of the last pump).
+    running: bool,
+    /// The last level push was a real level, so a final zero is still owed.
+    level_active: bool,
+    exiting: bool,
+    last_status: Instant,
+    next_level: Instant,
+    script_errors: u32,
+    level_pushes: u64,
+    level_max: f32,
+}
+
+impl App {
+    fn handle(&mut self, event: Event<UserEvent>, control_flow: &mut ControlFlow) {
+        match event {
+            Event::NewEvents(StartCause::Init) => {
+                self.init();
+                self.pump();
+            }
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => self.pump(),
+            Event::UserEvent(UserEvent::Wake) => self.pump(),
+            Event::UserEvent(UserEvent::UiReady) => {
+                log::event("ui ready");
+                self.ui_ready = true;
+                self.force_push = true;
+                self.pump();
+            }
+            Event::UserEvent(UserEvent::CloseButton)
+            | Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                self.close_to_tray();
+                self.pump();
+            }
+            Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
+                // So the arrow keys reach the page.
+                let _ = self.webview.focus();
+                self.pump();
+            }
+            // Minimising and restoring are noticed here.
+            Event::WindowEvent { event: WindowEvent::Focused(false) | WindowEvent::Resized(_), .. } => self.pump(),
+            Event::LoopDestroyed => self.destroy(),
+            _ => {}
+        }
+        *control_flow = self.flow();
+    }
+
+    /// First event of the loop: tray, hotkeys and the helper threads are
+    /// created here so they live on (and report to) the loop thread.
+    fn init(&mut self) {
+        // Registry read once; the tray menu and the device list come next.
+        self.shared.reload_autostart();
+        self.shared.refresh_devices();
+        let enabled = self.shared.lock().settings.enabled;
+        self.tray = Some(Tray::create(&self.shared, enabled));
+        self.hotkeys = hotkeys::install(&self.shared);
+
+        let shared = self.shared.clone();
+        self.instance.on_show_request(move || {
+            log::event("second launch asked for the window");
+            shared.show_window();
+        });
+        if let Some(secs) = self.exit_after {
+            let shared = self.shared.clone();
+            let _ = std::thread::Builder::new().name("duoear-exit-after".into()).spawn(move || {
+                std::thread::sleep(Duration::from_secs(secs));
+                log::event("--exit-after elapsed");
+                shared.quit();
+            });
+        }
+        if self.started_minimized {
+            log::event("started minimized: window hidden");
+        }
+        self.shared.reconcile();
+    }
+
+    /// Everything that has to follow the shared state: window commands, the
+    /// window's visibility, the tray, the state and level pushes to the page.
+    fn pump(&mut self) {
+        let now = Instant::now();
 
         // Window commands from the tray, hotkeys and second launches.
-        let (cmd, quitting, was_visible) = {
-            let mut c = self.shared.lock();
-            (c.window_cmd.take(), c.quitting, c.window_visible)
-        };
-        let hidden_at_start = self.start_hidden && self.frames == 2;
-        let mut visible = was_visible;
+        let cmd = self.shared.lock().window_cmd.take();
         match cmd {
             Some(WindowCmd::Show) => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                visible = true;
+                self.window.set_visible(true);
+                self.window.set_minimized(false);
+                self.window.set_focus();
+                let _ = self.webview.focus();
             }
-            Some(WindowCmd::Hide) => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                visible = false;
-            }
+            Some(WindowCmd::Hide) => self.window.set_visible(false),
             Some(WindowCmd::Close) => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.exiting = true;
+                return;
             }
             None => {}
         }
-        // eframe shows the window itself after the very first frame; --minimized
-        // takes it away again on the second.
-        if hidden_at_start && cmd.is_none() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            visible = false;
-            log::event("started minimized: window hidden");
-        }
         // A minimised window counts as "not shown" so the tray click restores it.
-        if visible && ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
-            visible = false;
+        let visible = self.window.is_visible() && !self.window.is_minimized();
+        if visible != self.visible {
+            self.visible = visible;
+            log::event(if visible { "window shown" } else { "window hidden" });
+            if visible {
+                // The peak gathered while hidden is old news.
+                let _ = self.shared.level();
+                self.next_level = now;
+            }
         }
         self.shared.lock().window_visible = visible;
 
-        // The X button hides to the tray instead of quitting (or quits when
-        // there is no tray icon, so the program cannot become unreachable).
-        if ctx.input(|i| i.viewport().close_requested()) && !quitting {
-            if self.tray.present() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                self.shared.lock().window_visible = false;
-                log::event("window closed to tray");
-            } else {
-                self.shared.quit();
+        // --tick: as soon as the session is running.
+        if self.start_tick && self.shared.lock().session.is_some() {
+            self.start_tick = false;
+            self.shared.set_tick(true);
+        }
+
+        // Status refresh: at most every 250 ms, sooner when a session just
+        // appeared or went away.
+        let stale = {
+            let c = self.shared.lock();
+            c.session.is_some() != c.status.is_some()
+        };
+        if stale || now.duration_since(self.last_status) >= STATUS_EVERY {
+            self.shared.refresh_status();
+            self.last_status = now;
+        }
+
+        let (settings, busy, tick, status, devices, autostart) = {
+            let c = self.shared.lock();
+            (c.settings.clone(), c.busy, c.tick, c.status.clone(), c.devices.clone(), c.autostart)
+        };
+        self.running = status.is_some();
+        if let Some(tray) = &mut self.tray {
+            tray.sync(&TrayView {
+                enabled: settings.enabled,
+                tooltip: model::tooltip(settings.enabled, settings.offset_ms),
+                devices,
+                needles: [settings.a.clone(), settings.b.clone(), settings.src.clone()],
+                manage_default: settings.manage_default_device,
+                autostart,
+            });
+        }
+
+        // State push: only when it differs from what the page already has.
+        if self.ui_ready {
+            let text = model::state_json(&settings, busy, tick, status.as_ref()).to_string();
+            if self.force_push || self.last_state.as_deref() != Some(text.as_str()) {
+                self.eval(&format!("window.duoear&&window.duoear.state({text})"));
+                self.last_state = Some(text);
+                self.force_push = false;
             }
         }
-        if self.start_hidden && self.frames == 1 {
-            // Make sure a second pass happens even if nothing else asks for one.
-            ctx.request_repaint();
+
+        // Level push, about 60 times a second while shown and running.
+        if self.visible && self.ui_ready && now >= self.next_level {
+            self.next_level = now + LEVEL_EVERY;
+            match self.shared.level() {
+                Some(v) => {
+                    self.eval(&format!("window.duoear&&window.duoear.level({v:.3})"));
+                    self.level_active = true;
+                    self.level_pushes += 1;
+                    self.level_max = self.level_max.max(v);
+                }
+                None if self.level_active => {
+                    self.eval("window.duoear&&window.duoear.level(0)");
+                    self.level_active = false;
+                }
+                None => {}
+            }
         }
-
-        let (enabled, offset) = {
-            let c = self.shared.lock();
-            (c.settings.enabled, c.settings.offset_ms)
-        };
-        self.tray.sync(enabled, model::tooltip(enabled, offset));
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // Status read-outs change on their own (hot-plug), so poll gently while shown.
-        ui.ctx().request_repaint_after(Duration::from_millis(500));
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                self.contents(ui);
-            });
-        });
+    /// How long the loop may sleep before the pump has to run again.
+    fn flow(&self) -> ControlFlow {
+        if self.exiting {
+            ControlFlow::Exit
+        } else if self.visible && self.ui_ready && self.running {
+            ControlFlow::WaitUntil(self.next_level)
+        } else if self.visible {
+            ControlFlow::WaitUntil(Instant::now() + IDLE_POLL)
+        } else {
+            ControlFlow::Wait
+        }
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Normal end of the program: stop the session and save, if not done yet.
+    fn eval(&mut self, script: &str) {
+        if let Err(e) = self.webview.evaluate_script(script) {
+            self.script_errors += 1;
+            if self.script_errors <= 3 {
+                log::event(&format!("evaluate_script failed: {e}"));
+            }
+        }
+    }
+
+    /// The close button / X: hide to the tray, or quit when there is no tray
+    /// icon (so the program cannot become unreachable).
+    fn close_to_tray(&mut self) {
+        if self.shared.lock().quitting {
+            return;
+        }
+        if self.tray.as_ref().is_some_and(|t| t.present()) {
+            self.window.set_visible(false);
+            self.shared.lock().window_visible = false;
+            log::event("window closed to tray");
+        } else {
+            self.shared.quit();
+        }
+    }
+
+    /// Last event of the loop (`run` never returns): stop the session, save,
+    /// and take the tray icon and the hotkeys down properly.
+    fn destroy(&mut self) {
+        log::event(&format!("level pushes: {}, largest level: {:.3}", self.level_pushes, self.level_max));
         self.shared.shutdown();
+        self.tray = None;
+        self.hotkeys = None;
         log::event("exit");
     }
-}
-
-impl App {
-    fn contents(&mut self, ui: &mut egui::Ui) {
-        let (settings, busy, status, tick, devices, devices_loading, hotkey_errors) = {
-            let c = self.shared.lock();
-            (
-                c.settings.clone(),
-                c.busy,
-                c.status.clone(),
-                c.tick,
-                c.devices.clone(),
-                c.devices_loading,
-                c.hotkey_errors.clone(),
-            )
-        };
-        let running = status.is_some();
-
-        // ---- on/off ----
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let mut on = settings.enabled;
-            if toggle_switch(ui, &mut on).changed() {
-                self.shared.set_enabled(on);
-            }
-            ui.label(RichText::new("DuoEar açık").size(22.0).strong());
-        });
-        if busy {
-            ui.label(RichText::new(if settings.enabled { "Başlatılıyor..." } else { "Kapatılıyor..." }).weak());
-        }
-        ui.separator();
-
-        // ---- status ----
-        if let Some(st) = &status {
-            status_row(ui, &model::status_line("Yutak", &st.sink));
-            status_row(ui, &model::status_line("Kablolu", &st.a));
-            status_row(ui, &model::status_line("İşitme cihazı", &st.b));
-            if let Some(e) = &st.default_device_error {
-                ui.colored_label(RED, format!("Windows ses çıkışı ayarlanamadı: {e}"));
-            }
-        } else if !busy {
-            ui.horizontal(|ui| {
-                dot(ui, GREY);
-                ui.label("Kapalı. Windows sesi normal çalışıyor.");
-            });
-        }
-        ui.separator();
-
-        // ---- delay ----
-        ui.heading("Gecikme");
-        let mut offset = settings.offset_ms;
-        ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(80.0);
-        if ui
-            .add(egui::Slider::new(&mut offset, model::OFFSET_MIN..=model::OFFSET_MAX).suffix(" ms"))
-            .changed()
-        {
-            self.shared.set_offset(offset);
-        }
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0;
-            for d in [-5, -1, 1, 5] {
-                if ui.add_sized([width, 30.0], egui::Button::new(format!("{d:+}"))).clicked() {
-                    self.shared.nudge(d);
-                }
-            }
-        });
-        ui.label(RichText::new("İki kulakta tek tık duyana kadar ayarla.").weak());
-        ui.add_enabled_ui(running, |ui| {
-            let label = if tick { "Test tıkı: açık" } else { "Test tıkı" };
-            if ui.add_sized([ui.available_width(), 32.0], egui::Button::selectable(tick, label)).clicked() {
-                self.shared.toggle_tick();
-            }
-        });
-        ui.separator();
-
-        // ---- volume ----
-        ui.heading("Ses");
-        for (idx, label) in ["Kablolu", "İşitme cihazı"].into_iter().enumerate() {
-            ui.label(label);
-            let mut v = settings.vol[idx];
-            if ui.add(egui::Slider::new(&mut v, 0..=model::VOL_MAX).suffix(" %")).changed() {
-                self.shared.set_vol(idx, v);
-            }
-        }
-        let mut mono = settings.mono;
-        let mut mode_changed = false;
-        mode_changed |= ui.radio_value(&mut mono, true, "Mono (iki kulağa tüm ses)").changed();
-        mode_changed |= ui
-            .radio_value(&mut mono, false, "Stereo (sol kanal işitme cihazına, sağ kanal kulaklığa)")
-            .changed();
-        if mode_changed {
-            self.shared.set_mono(mono);
-        }
-        ui.separator();
-
-        // ---- devices ----
-        let devices_header = egui::CollapsingHeader::new(RichText::new("Cihazlar").heading())
-            .default_open(false)
-            .show(ui, |ui| {
-                if devices.is_none() {
-                    self.shared.refresh_devices();
-                }
-                let list = devices.clone().unwrap_or_default();
-                let mut src = settings.src.clone();
-                let mut a = settings.a.clone();
-                let mut b = settings.b.clone();
-                let mut changed = false;
-                changed |= device_combo(ui, "dev_sink", "Yutak (Windows sesinin gittiği çıkış)", &mut src, &list, false);
-                changed |= device_combo(ui, "dev_wired", "Kablolu (kulaklık)", &mut a, &list, false);
-                changed |= device_combo(ui, "dev_aid", "İşitme cihazı", &mut b, &list, true);
-                if changed {
-                    self.shared.set_devices(src, a, b);
-                }
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!devices_loading, egui::Button::new("Yenile")).clicked() {
-                        self.shared.refresh_devices();
-                    }
-                    if devices_loading {
-                        ui.spinner();
-                    }
-                });
-            });
-        // Opening the section lists the devices afresh.
-        if devices_header.header_response.clicked() && !devices_loading && devices.is_some() {
-            self.shared.refresh_devices();
-        }
-
-        // ---- settings ----
-        egui::CollapsingHeader::new(RichText::new("Ayarlar").heading()).default_open(false).show(ui, |ui| {
-            let mut manage = settings.manage_default_device;
-            if ui.checkbox(&mut manage, "Windows ses çıkışını otomatik yönet").changed() {
-                self.shared.set_manage_default(manage);
-            }
-            if autostart::SUPPORTED {
-                let mut on = self.autostart_on;
-                if ui.checkbox(&mut on, "Windows ile birlikte başlat").changed() {
-                    match autostart::set_enabled(on) {
-                        Ok(()) => {
-                            self.autostart_error = None;
-                            log::event(&format!("autostart {}", if on { "on" } else { "off" }));
-                        }
-                        Err(e) => self.autostart_error = Some(e),
-                    }
-                    self.autostart_on = autostart::is_enabled();
-                }
-                if let Some(e) = &self.autostart_error {
-                    ui.colored_label(RED, e);
-                }
-            }
-            ui.add_space(4.0);
-            ui.label(RichText::new("Kısayollar").strong());
-            for line in hotkeys::help_lines() {
-                ui.label(line);
-            }
-            for e in &hotkey_errors {
-                ui.colored_label(AMBER, e);
-            }
-        });
-    }
-}
-
-fn tone_color(tone: Tone) -> Color32 {
-    match tone {
-        Tone::Good => GREEN,
-        Tone::Warn => AMBER,
-        Tone::Bad => RED,
-        Tone::Idle => GREY,
-    }
-}
-
-/// A small filled circle in the text line.
-fn dot(ui: &mut egui::Ui, color: Color32) {
-    let size = ui.text_style_height(&egui::TextStyle::Body);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), size * 0.32, color);
-}
-
-fn status_row(ui: &mut egui::Ui, line: &StatusLine) {
-    ui.horizontal(|ui| {
-        dot(ui, tone_color(line.tone));
-        ui.label(RichText::new(line.label).strong());
-        ui.label(RichText::new(line.word).color(tone_color(line.tone)));
-    });
-    ui.horizontal(|ui| {
-        ui.add_space(24.0);
-        ui.label(RichText::new(&line.name).weak());
-    });
-    if let Some(d) = &line.detail {
-        ui.horizontal(|ui| {
-            ui.add_space(24.0);
-            ui.label(RichText::new(d).color(RED));
-        });
-    }
-}
-
-/// One output-device drop-down. Returns true when the choice changed; the
-/// choice is stored as the device's full name. `allow_none` adds "(yok)".
-fn device_combo(
-    ui: &mut egui::Ui,
-    id: &str,
-    label: &str,
-    needle: &mut String,
-    devices: &[String],
-    allow_none: bool,
-) -> bool {
-    let mut changed = false;
-    ui.label(label);
-    egui::ComboBox::from_id_salt(id)
-        .width(ui.available_width() - 8.0)
-        .selected_text(model::selected_device_text(needle, devices, allow_none.then_some("(yok)")))
-        .show_ui(ui, |ui| {
-            if allow_none && ui.selectable_label(needle.trim().is_empty(), "(yok)").clicked() {
-                needle.clear();
-                changed = true;
-            }
-            for name in devices {
-                let selected = !needle.trim().is_empty() && duoear::session::name_matches(name, needle);
-                if ui.selectable_label(selected, name).clicked() && !selected {
-                    *needle = name.clone();
-                    changed = true;
-                }
-            }
-        });
-    changed
-}
-
-/// A large on/off switch.
-fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
-    let height = 34.0;
-    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(height * 1.9, height), egui::Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
-    }
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, "DuoEar açık"));
-    if ui.is_rect_visible(rect) {
-        let radius = rect.height() / 2.0;
-        let track = if *on { GREEN } else { Color32::from_gray(120) };
-        ui.painter().rect_filled(rect, radius, track);
-        let x = if *on { rect.right() - radius } else { rect.left() + radius };
-        ui.painter().circle_filled(egui::pos2(x, rect.center().y), radius * 0.78, Color32::WHITE);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

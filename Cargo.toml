@@ -20,11 +20,14 @@ path = "src/bin/duoear/main.rs"
 anyhow = "1"
 cpal = "0.16"
 crossterm = "0.29"
-# GUI. glow (OpenGL) instead of the default wgpu: far fewer crates and no GPU
-# backend negotiation, which is plenty for a small settings window.
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
+# GUI: a frameless transparent tao window hosting the HTML UI (ui/index.html)
+# in a wry webview (WebView2 on Windows), plus tray icon and global hotkeys.
+# serde_json builds the state object the UI receives.
 tray-icon = "0.28"
 global-hotkey = "0.11"
+tao = "0.38"
+wry = "0.58"
+serde_json = "1"
 
 # Same version cpal 0.16 already uses, so no second copy of the crate is built.
 [target.'cfg(windows)'.dependencies.windows]

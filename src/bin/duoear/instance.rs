@@ -65,4 +65,4 @@ mod imp {
     }
 }
 
-pub use imp::acquire;
+pub use imp::{acquire, Guard};

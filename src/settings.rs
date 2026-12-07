@@ -28,6 +28,9 @@ pub struct Settings {
     /// Tray GUI: the session was switched on when the program last ran, so it
     /// starts on again. The console front end ignores it but keeps it.
     pub enabled: bool,
+    /// Tray GUI: the delay is locked once it is calibrated, so nothing (UI,
+    /// hotkeys) can change it by accident.
+    pub locked: bool,
 }
 
 impl Default for Settings {
@@ -41,6 +44,7 @@ impl Default for Settings {
             b: DEFAULT_B.into(),
             manage_default_device: false,
             enabled: true,
+            locked: false,
         }
     }
 }
@@ -111,6 +115,7 @@ impl Settings {
                     s.manage_default_device = value.parse().unwrap_or(s.manage_default_device)
                 }
                 "enabled" => s.enabled = value.parse().unwrap_or(s.enabled),
+                "locked" => s.locked = value.parse().unwrap_or(s.locked),
                 _ => {}
             }
         }
@@ -119,7 +124,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nenabled={}\n",
+            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nenabled={}\nlocked={}\n",
             self.offset_ms,
             self.mono,
             self.vol[0],
@@ -129,6 +134,7 @@ impl Settings {
             one_line(&self.b),
             self.manage_default_device,
             self.enabled,
+            self.locked,
         )
     }
 
@@ -180,6 +186,7 @@ mod tests {
             b: "Phonak".into(),
             manage_default_device: true,
             enabled: false,
+            locked: true,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -201,6 +208,15 @@ mod tests {
         assert_eq!(s.b, DEFAULT_B);
         assert!(!s.manage_default_device);
         assert!(s.enabled, "a file without the key means enabled");
+        assert!(!s.locked, "a file without the key means unlocked");
+    }
+
+    #[test]
+    fn locked_key_parses_and_ignores_damaged_values() {
+        assert!(Settings::parse("locked=true").locked);
+        assert!(!Settings::parse("locked=false").locked);
+        assert!(!Settings::parse("locked=maybe").locked, "unparsable bool keeps the default");
+        assert!(Settings { locked: true, ..Settings::default() }.to_text().contains("locked=true\n"));
     }
 
     #[test]

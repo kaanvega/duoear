@@ -1,5 +1,5 @@
 //! Global hotkeys. They are handled in a callback straight on the shared
-//! state, not in the UI loop, so they work while the window is hidden.
+//! state, not in the window code, so they work while the window is hidden.
 
 use crate::log;
 use crate::state::Shared;
@@ -27,7 +27,8 @@ pub const KEYS: &[(Code, &str, Action, &str)] = &[
 
 const PREFIX: &str = "Ctrl+Alt+Shift+";
 
-/// One line per hotkey for the settings section.
+/// One line per hotkey for the tray's shortcut list, e.g.
+/// "Ctrl+Alt+Shift+Sağ ok: gecikme +5 ms".
 pub fn help_lines() -> Vec<String> {
     KEYS.iter().map(|(_, key, _, what)| format!("{PREFIX}{key}: {what}")).collect()
 }
@@ -37,15 +38,14 @@ pub struct Hotkeys {
     _manager: GlobalHotKeyManager,
 }
 
-/// Registers all hotkeys (on the thread that runs the window loop) and installs
-/// the event callback. Hotkeys that cannot be registered are recorded in the
-/// shared state and the rest keep working.
+/// Registers all hotkeys (on the thread that runs the event loop) and installs
+/// the event callback. Hotkeys that cannot be registered are only logged and
+/// the rest keep working.
 pub fn install(shared: &Arc<Shared>) -> Option<Hotkeys> {
     let manager = match GlobalHotKeyManager::new() {
         Ok(m) => m,
         Err(e) => {
             log::event(&format!("hotkeys: manager failed: {e}"));
-            shared.lock().hotkey_errors.push("Kısayollar başlatılamadı.".to_string());
             return None;
         }
     };
@@ -60,10 +60,6 @@ pub fn install(shared: &Arc<Shared>) -> Option<Hotkeys> {
             }
             Err(e) => {
                 log::event(&format!("hotkey FAILED: {PREFIX}{key}: {e}"));
-                shared
-                    .lock()
-                    .hotkey_errors
-                    .push(format!("{PREFIX}{key} kullanılamıyor, başka bir program kullanıyor olabilir."));
             }
         }
     }

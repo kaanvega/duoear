@@ -4,12 +4,12 @@
 //!
 //! Lock rule: the [`Core`] mutex is only held for short, non-blocking work
 //! (never while drawing, never across a Win32 call that pumps messages), because
-//! tray and hotkey callbacks run on the UI thread and lock it too.
+//! tray, hotkey and webview callbacks run on the UI thread and lock it too.
 
+use crate::autostart;
 use crate::log;
-use crate::model;
+use crate::model::{self, Role};
 use duoear::{Session, SessionConfig, Settings, Status};
-use eframe::egui;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -17,8 +17,11 @@ use std::time::{Duration, Instant};
 /// How long after the last change settings are written to disk.
 const SAVE_DELAY: Duration = Duration::from_millis(1000);
 
+/// Wakes the UI event loop (from any thread) so it looks at the shared state.
+pub type Waker = Box<dyn Fn() + Send + Sync>;
+
 /// A window change asked for by some thread; the UI thread carries it out in
-/// `App::logic`, which also runs while the window is hidden.
+/// the app's pump, which every wake runs, also while the window is hidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowCmd {
     Show,
@@ -41,11 +44,12 @@ pub struct Core {
     pub window_visible: bool,
     pub quitting: bool,
     dirty_since: Option<Instant>,
-    /// Hotkeys that could not be registered, as ready-to-show Turkish text.
-    pub hotkey_errors: Vec<String>,
-    /// Output device names for the drop-downs; `None` until first listed.
+    /// Output device names for the tray's device menus; `None` until first listed.
     pub devices: Option<Vec<String>>,
     pub devices_loading: bool,
+    /// "Start with Windows" is on. Read from the registry at startup and after
+    /// each change, never in the pump.
+    pub autostart: bool,
 }
 
 impl Core {
@@ -65,11 +69,11 @@ impl Core {
 
 pub struct Shared {
     core: Mutex<Core>,
-    pub ctx: egui::Context,
+    waker: Waker,
 }
 
 impl Shared {
-    pub fn new(ctx: egui::Context, mut settings: Settings) -> Arc<Self> {
+    pub fn new(waker: Waker, mut settings: Settings) -> Arc<Self> {
         settings.offset_ms = model::clamp_offset(settings.offset_ms);
         settings.vol = [model::clamp_vol(settings.vol[0]), model::clamp_vol(settings.vol[1])];
         let shared = Arc::new(Shared {
@@ -83,11 +87,11 @@ impl Shared {
                 window_visible: false,
                 quitting: false,
                 dirty_since: None,
-                hotkey_errors: Vec::new(),
                 devices: None,
                 devices_loading: false,
+                autostart: false,
             }),
-            ctx,
+            waker,
         });
         shared.spawn_saver();
         shared
@@ -97,12 +101,13 @@ impl Shared {
         self.core.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Asks the UI loop to run its pump (state push, tray sync, window commands).
     fn repaint(&self) {
-        self.ctx.request_repaint();
+        (self.waker)();
     }
 
     /// Writes settings about a second after the last change, from its own
-    /// thread so it does not depend on the window loop (which sleeps while hidden).
+    /// thread so it does not depend on the UI loop (which sleeps while hidden).
     fn spawn_saver(self: &Arc<Self>) {
         let me = self.clone();
         let _ = std::thread::Builder::new().name("duoear-save".into()).spawn(move || loop {
@@ -212,25 +217,47 @@ impl Shared {
 
     // ---- live controls --------------------------------------------------
 
-    pub fn set_offset(&self, ms: i32) {
+    /// Sets the delay. Returns false (and changes nothing) while the delay is
+    /// locked, whatever asked: UI, hotkeys or the tray.
+    pub fn set_offset(&self, ms: i32) -> bool {
         let mut c = self.lock();
+        if c.settings.locked {
+            drop(c);
+            log::event(&format!("offset change to {ms} refused: delay is locked"));
+            return false;
+        }
         c.settings.offset_ms = model::clamp_offset(ms);
         c.push_to_ctl();
         c.mark_dirty();
         drop(c);
         self.repaint();
+        true
     }
 
     pub fn nudge(&self, delta: i32) {
         let now = self.lock().settings.offset_ms;
-        self.set_offset(model::step_offset(now, delta));
-        log::event(&format!("offset {:+} -> {}", delta, self.lock().settings.offset_ms));
+        if self.set_offset(model::step_offset(now, delta)) {
+            log::event(&format!("offset {:+} -> {}", delta, self.lock().settings.offset_ms));
+        }
+    }
+
+    /// Locks or unlocks the delay (persisted).
+    pub fn set_locked(&self, on: bool) {
+        let mut c = self.lock();
+        if c.settings.locked == on {
+            return;
+        }
+        c.settings.locked = on;
+        c.mark_dirty();
+        drop(c);
+        log::event(if on { "delay locked" } else { "delay unlocked" });
+        self.repaint();
     }
 
     /// Test tick on/off. Needs a running session; ignored while off.
-    pub fn toggle_tick(&self) {
+    pub fn set_tick(&self, on: bool) {
         let mut c = self.lock();
-        c.tick = c.session.is_some() && !c.tick;
+        c.tick = c.session.is_some() && on;
         c.push_to_ctl();
         let on = c.tick;
         drop(c);
@@ -238,11 +265,18 @@ impl Shared {
         self.repaint();
     }
 
+    pub fn toggle_tick(&self) {
+        let now = self.lock().tick;
+        self.set_tick(!now);
+    }
+
     pub fn set_mono(&self, mono: bool) {
         let mut c = self.lock();
         c.settings.mono = mono;
         c.push_to_ctl();
         c.mark_dirty();
+        drop(c);
+        self.repaint();
     }
 
     pub fn set_vol(&self, idx: usize, percent: i32) {
@@ -250,6 +284,18 @@ impl Shared {
         c.settings.vol[idx] = model::clamp_vol(percent);
         c.push_to_ctl();
         c.mark_dirty();
+        drop(c);
+        self.repaint();
+    }
+
+    /// Level of the source audio for the UI meter, 0..=1, or `None` while no
+    /// session runs. Takes (and resets) the peak seen since the last call and
+    /// applies the sink's mute state, so a muted sink reads as silence.
+    pub fn level(&self) -> Option<f32> {
+        let ctl = self.lock().session.as_ref()?.ctl();
+        let peak = ctl.src_peak.swap(0, Relaxed) as f32;
+        let gain = ctl.sink_gain.load(Relaxed) as f32;
+        Some((peak * gain / 1_000_000.0).clamp(0.0, 1.0))
     }
 
     pub fn set_devices(&self, src: String, a: String, b: String) {
@@ -265,6 +311,22 @@ impl Shared {
         self.repaint();
     }
 
+    /// Uses `name` (a full device name, or "" for none) for one role and keeps
+    /// the other two as they are.
+    pub fn choose_device(&self, role: Role, name: String) {
+        let (mut src, mut a, mut b) = {
+            let c = self.lock();
+            (c.settings.src.clone(), c.settings.a.clone(), c.settings.b.clone())
+        };
+        match role {
+            Role::Right => a = name,
+            Role::Left => b = name,
+            Role::Sink => src = name,
+        }
+        log::event(&format!("devices: sink={src:?} right={a:?} left={b:?}"));
+        self.set_devices(src, a, b);
+    }
+
     pub fn set_manage_default(&self, on: bool) {
         let mut c = self.lock();
         c.settings.manage_default_device = on;
@@ -272,9 +334,33 @@ impl Shared {
             s.set_manage_default_device(on);
         }
         c.mark_dirty();
+        drop(c);
+        self.repaint();
     }
 
-    /// Refreshes the cached status read-out (called from `App::logic`).
+    /// Reads the autostart entry (a registry read) into the shared state.
+    pub fn reload_autostart(&self) {
+        let on = autostart::is_enabled();
+        self.lock().autostart = on;
+    }
+
+    /// Turns "Start with Windows" on or off. A failure is only logged (there is
+    /// nowhere to show it); either way the state is re-read so the menu check
+    /// shows what the registry really holds.
+    pub fn set_autostart(&self, on: bool) {
+        if !autostart::SUPPORTED {
+            return;
+        }
+        // No lock is held during the registry write.
+        match autostart::set_enabled(on) {
+            Ok(()) => log::event(&format!("autostart set to {on}")),
+            Err(e) => log::event(&format!("autostart: could not set {on}: {e}")),
+        }
+        self.reload_autostart();
+        self.repaint();
+    }
+
+    /// Refreshes the cached status read-out (called from the app's pump).
     pub fn refresh_status(&self) {
         let mut c = self.lock();
         c.status = c.session.as_ref().map(|s| s.status());
@@ -309,8 +395,8 @@ impl Shared {
 
     fn ask_window(&self, cmd: WindowCmd) {
         self.lock().window_cmd = Some(cmd);
-        // Wakes the UI loop; while the window is hidden eframe then runs
-        // `App::logic`, which carries the command out.
+        // Wakes the UI loop, whose pump carries the command out (also while
+        // the window is hidden).
         self.repaint();
     }
 
@@ -344,8 +430,8 @@ impl Shared {
     // ---- quitting -------------------------------------------------------
 
     /// Quits: stops the session (default output restored), saves settings and
-    /// then closes the window, which ends the program through eframe's normal
-    /// exit. Runs on a helper thread so a slow audio shutdown cannot freeze the UI.
+    /// then closes the window, which ends the event loop and with it the
+    /// program. Runs on a helper thread so a slow audio shutdown cannot freeze the UI.
     pub fn quit(self: &Arc<Self>) {
         {
             let mut c = self.lock();

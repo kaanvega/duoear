@@ -596,6 +596,8 @@ impl Worker {
         let capture = cap_dev.build_input_stream(
             &cap_cfg,
             move |data: &[f32], _| {
+                // Source level for the UI meter: before volume, delay and gain.
+                cap_ctl.note_source_peak(data);
                 for (idx, q) in cap_queues.iter().enumerate() {
                     if !cap_ctl.is_active(idx) {
                         continue;

@@ -1,27 +1,50 @@
 //! The system tray icon and its menu. Clicks and menu choices are handled in
 //! callbacks straight on the shared state (they arrive on the UI thread but
-//! must not wait for the window loop, which sleeps while the window is hidden).
+//! must not wait for the app's pump, which sleeps while the window is hidden).
+//! The callbacks only change state; the menu itself (check marks, the device
+//! submenus) is changed in [`Tray::sync`], called from the app's pump.
 
+use crate::autostart;
+use crate::hotkeys;
 use crate::icon;
 use crate::log;
-use crate::model;
+use crate::model::{self, MenuAction, Role};
 use crate::state::Shared;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-
-const ID_TOGGLE: &str = "toggle";
-const ID_TICK: &str = "tick";
-const ID_SHOW: &str = "show";
-const ID_QUIT: &str = "quit";
 
 /// A double click would otherwise toggle the window twice.
 const CLICK_DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// What the tray menu shows, taken from the shared state by the pump.
+pub struct TrayView {
+    pub enabled: bool,
+    pub tooltip: String,
+    /// Output devices; `None` while the list is being fetched.
+    pub devices: Option<Vec<String>>,
+    /// The stored device needles in [`Role::ALL`] order (right, left, sink).
+    pub needles: [String; 3],
+    pub manage_default: bool,
+    pub autostart: bool,
+}
+
+/// What the device submenus were last built from.
+type BuiltFrom = (Option<Vec<String>>, [String; 3]);
+
 pub struct Tray {
     icon: Option<TrayIcon>,
     toggle: CheckMenuItem,
+    /// One submenu per [`Role`], in [`Role::ALL`] order.
+    device_menus: [Submenu; 3],
+    /// The check items currently in the device submenus and the state each
+    /// should show.
+    device_checks: Vec<(CheckMenuItem, bool)>,
+    built_from: Option<BuiltFrom>,
+    manage_default: CheckMenuItem,
+    /// Only on platforms with an autostart.
+    autostart: Option<CheckMenuItem>,
     /// (enabled, tooltip) last pushed to the tray, to avoid redundant updates.
     last: Option<(bool, String)>,
 }
@@ -31,18 +54,52 @@ fn icon_for(enabled: bool) -> Option<Icon> {
 }
 
 impl Tray {
-    /// Must be called on the UI thread after the window loop has started
-    /// (eframe's creation callback is fine).
+    /// Must be called on the UI thread once the event loop has started
+    /// (`StartCause::Init`).
     pub fn create(shared: &Arc<Shared>, enabled: bool) -> Tray {
-        let toggle = CheckMenuItem::with_id(ID_TOGGLE, "DuoEar'ı aç/kapat", true, enabled, None);
+        let toggle = CheckMenuItem::with_id(model::ID_TOGGLE, "DuoEar'ı aç/kapat", true, enabled, None);
+        let device_menus = Role::ALL.map(|role| Submenu::new(role.title(), true));
+        let manage_default = CheckMenuItem::with_id(
+            model::ID_MANAGE_DEFAULT,
+            "Windows ses çıkışını otomatik yönet",
+            true,
+            shared.lock().settings.manage_default_device,
+            None,
+        );
+        let autostart = autostart::SUPPORTED.then(|| {
+            CheckMenuItem::with_id(model::ID_AUTOSTART, "Windows ile birlikte başlat", true, shared.lock().autostart, None)
+        });
         let menu = Menu::new();
         let items = (|| -> Result<(), tray_icon::menu::Error> {
             menu.append(&toggle)?;
-            menu.append(&MenuItem::with_id(ID_TICK, "Test tıkı", true, None))?;
+            menu.append(&MenuItem::with_id(model::ID_TICK, "Test tıkı", true, None))?;
             menu.append(&PredefinedMenuItem::separator())?;
-            menu.append(&MenuItem::with_id(ID_SHOW, "Pencereyi göster", true, None))?;
+
+            let devices = Submenu::new("Cihazlar", true);
+            for sub in &device_menus {
+                devices.append(sub)?;
+            }
+            devices.append(&PredefinedMenuItem::separator())?;
+            devices.append(&MenuItem::with_id(model::ID_REFRESH, "Listeyi yenile", true, None))?;
+            menu.append(&devices)?;
+
+            let settings = Submenu::new("Ayarlar", true);
+            if let Some(item) = &autostart {
+                settings.append(item)?;
+            }
+            settings.append(&manage_default)?;
+            menu.append(&settings)?;
+
+            let hotkey_list = Submenu::new("Kısayollar", true);
+            for line in hotkeys::help_lines() {
+                hotkey_list.append(&MenuItem::new(line, false, None))?;
+            }
+            menu.append(&hotkey_list)?;
+
             menu.append(&PredefinedMenuItem::separator())?;
-            menu.append(&MenuItem::with_id(ID_QUIT, "Çıkış", true, None))
+            menu.append(&MenuItem::with_id(model::ID_SHOW, "Pencereyi göster", true, None))?;
+            menu.append(&PredefinedMenuItem::separator())?;
+            menu.append(&MenuItem::with_id(model::ID_QUIT, "Çıkış", true, None))
         })();
         if let Err(e) = items {
             log::event(&format!("tray: menu failed: {e}"));
@@ -83,38 +140,121 @@ impl Tray {
         let menu_shared = shared.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             log::event(&format!("tray: menu {}", event.id.0));
-            match event.id.0.as_str() {
-                ID_TOGGLE => menu_shared.toggle_enabled(),
-                ID_TICK => menu_shared.toggle_tick(),
-                ID_SHOW => menu_shared.show_window(),
-                ID_QUIT => menu_shared.quit(),
-                _ => {}
+            // The menu has already flipped the clicked check item; the next
+            // `sync` sets every check from the real state again, so the
+            // toggles below work from the shared state, not from the item.
+            match model::parse_menu_id(&event.id.0) {
+                Some(MenuAction::Toggle) => menu_shared.toggle_enabled(),
+                Some(MenuAction::Tick) => menu_shared.toggle_tick(),
+                Some(MenuAction::Show) => menu_shared.show_window(),
+                Some(MenuAction::Quit) => menu_shared.quit(),
+                Some(MenuAction::RefreshDevices) => menu_shared.refresh_devices(),
+                Some(MenuAction::ToggleAutostart) => {
+                    let now = menu_shared.lock().autostart;
+                    menu_shared.set_autostart(!now);
+                }
+                Some(MenuAction::ToggleManageDefault) => {
+                    let now = menu_shared.lock().settings.manage_default_device;
+                    menu_shared.set_manage_default(!now);
+                }
+                Some(MenuAction::Device { role, name }) => menu_shared.choose_device(role, name),
+                None => {}
             }
         })));
 
-        Tray { icon, toggle, last: None }
+        Tray {
+            icon,
+            toggle,
+            device_menus,
+            device_checks: Vec::new(),
+            built_from: None,
+            manage_default,
+            autostart,
+            last: None,
+        }
     }
 
     pub fn present(&self) -> bool {
         self.icon.is_some()
     }
 
-    /// Brings icon colour, tooltip and the menu check in line with the state.
-    pub fn sync(&mut self, enabled: bool, tooltip: String) {
-        let key = (enabled, tooltip);
+    /// Brings icon colour, tooltip, device submenus and every check mark in
+    /// line with the state. Runs on the UI thread on every pump, so it only
+    /// does work when something differs.
+    pub fn sync(&mut self, view: &TrayView) {
+        self.sync_icon(view);
+        self.sync_devices(view);
+        // A menu flips a check item on click by itself; comparing with the
+        // item's own state (not with what was last pushed) undoes that
+        // whenever the real state did not follow.
+        set_check(&self.toggle, view.enabled);
+        set_check(&self.manage_default, view.manage_default);
+        if let Some(item) = &self.autostart {
+            set_check(item, view.autostart);
+        }
+        for (item, checked) in &self.device_checks {
+            set_check(item, *checked);
+        }
+    }
+
+    fn sync_icon(&mut self, view: &TrayView) {
+        let key = (view.enabled, view.tooltip.clone());
         if self.last.as_ref() == Some(&key) {
             return;
         }
-        // The menu flips the check on click by itself; this makes it follow the real state.
-        self.toggle.set_checked(enabled);
         if let Some(tray) = &self.icon {
             let _ = tray.set_tooltip(Some(&key.1));
-            if self.last.as_ref().map(|l| l.0) != Some(enabled) {
-                if let Some(i) = icon_for(enabled) {
+            if self.last.as_ref().map(|l| l.0) != Some(view.enabled) {
+                if let Some(i) = icon_for(view.enabled) {
                     let _ = tray.set_icon(Some(i));
                 }
             }
         }
         self.last = Some(key);
+    }
+
+    /// Rebuilds the three device submenus when the device list or one of the
+    /// needles changed since they were last built.
+    fn sync_devices(&mut self, view: &TrayView) {
+        let unchanged = self.built_from.as_ref().is_some_and(|(devices, needles)| {
+            devices == &view.devices && needles == &view.needles
+        });
+        if unchanged {
+            return;
+        }
+        self.device_checks.clear();
+        for role in Role::ALL {
+            let menu = &self.device_menus[role.index()];
+            while menu.remove_at(0).is_some() {}
+            let Some(devices) = &view.devices else {
+                let _ = menu.append(&MenuItem::new("(liste yükleniyor)", false, None));
+                continue;
+            };
+            let entries = model::device_entries(role, devices, &view.needles[role.index()], role == Role::Left);
+            for entry in entries {
+                let item = CheckMenuItem::with_id(entry.id, entry.label, true, entry.checked, None);
+                if menu.append(&item).is_ok() {
+                    self.device_checks.push((item, entry.checked));
+                }
+            }
+            if menu.items().is_empty() {
+                let _ = menu.append(&MenuItem::new("(cihaz bulunamadı)", false, None));
+            }
+        }
+        log::event(&format!(
+            "tray: device menus built ({})",
+            match &view.devices {
+                Some(d) => format!("{} devices", d.len()),
+                None => "list loading".to_string(),
+            }
+        ));
+        self.built_from = Some((view.devices.clone(), view.needles.clone()));
+    }
+}
+
+/// Sets a check item only when it differs, to spare the Win32 call.
+fn set_check(item: &CheckMenuItem, checked: bool) {
+    if item.is_checked() != checked {
+        item.set_checked(checked);
     }
 }

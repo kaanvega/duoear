@@ -1,5 +1,5 @@
-//! DuoEar tray application: window, system tray icon and global hotkeys on top
-//! of the `duoear` backend. No console window in release builds.
+//! DuoEar tray application: an HTML-UI window (tao + wry), system tray icon and
+//! global hotkeys on top of the `duoear` backend. No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
@@ -12,17 +12,16 @@ mod model;
 mod state;
 mod tray;
 
-use eframe::egui;
-use std::time::Duration;
-
 #[derive(Default)]
-struct Args {
+pub struct Args {
     /// Start hidden in the tray (what the autostart entry uses).
-    minimized: bool,
+    pub minimized: bool,
     /// Quit through the normal path after this many seconds (smoke tests).
-    exit_after: Option<u64>,
+    pub exit_after: Option<u64>,
     /// Write an event log to the settings directory.
-    log: bool,
+    pub log: bool,
+    /// Switch the test tick on as soon as the session is running (smoke tests).
+    pub tick: bool,
 }
 
 fn parse_args() -> Args {
@@ -32,6 +31,7 @@ fn parse_args() -> Args {
         match a.as_str() {
             "--minimized" => args.minimized = true,
             "--log" => args.log = true,
+            "--tick" => args.tick = true,
             "--exit-after" => args.exit_after = it.next().and_then(|v| v.parse().ok()),
             // Unknown arguments are ignored: there is no console to complain on.
             _ => {}
@@ -45,7 +45,10 @@ fn main() {
     if args.log {
         log::enable();
     }
-    log::event(&format!("start (minimized={}, exit_after={:?})", args.minimized, args.exit_after));
+    log::event(&format!(
+        "start (minimized={}, exit_after={:?}, tick={})",
+        args.minimized, args.exit_after, args.tick
+    ));
 
     // A second launch only asks the first one to show its window.
     let Some(instance) = instance::acquire() else {
@@ -60,49 +63,8 @@ fn main() {
         ..duoear::Settings::default()
     });
 
-    let viewport = egui::ViewportBuilder::default()
-        .with_title("DuoEar")
-        .with_inner_size([380.0, 560.0])
-        .with_resizable(false)
-        .with_maximize_button(false)
-        .with_icon(egui::IconData { rgba: icon::rgba(64, true), width: 64, height: 64 });
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
-
-    let instance = &instance;
-    let result = eframe::run_native(
-        "DuoEar",
-        options,
-        Box::new(move |cc| {
-            app::apply_style(&cc.egui_ctx);
-            let shared = state::Shared::new(cc.egui_ctx.clone(), settings);
-
-            // Tray and hotkeys are created here, on the thread that runs the
-            // window loop, and handle their events in callbacks (see tray.rs
-            // and hotkeys.rs), so they keep working while the window is hidden.
-            let enabled = shared.lock().settings.enabled;
-            let tray = tray::Tray::create(&shared, enabled);
-            let hotkeys = hotkeys::install(&shared);
-
-            let s = shared.clone();
-            instance.on_show_request(move || {
-                log::event("second launch asked for the window");
-                s.show_window();
-            });
-            if let Some(secs) = args.exit_after {
-                let s = shared.clone();
-                let _ = std::thread::Builder::new().name("duoear-exit-after".into()).spawn(move || {
-                    std::thread::sleep(Duration::from_secs(secs));
-                    log::event("--exit-after elapsed");
-                    s.quit();
-                });
-            }
-
-            shared.reconcile();
-            Ok(Box::new(app::App::new(shared, tray, hotkeys, args.minimized)))
-        }),
-    );
-    if let Err(e) = result {
-        log::event(&format!("eframe error: {e}"));
-    }
+    // Runs the event loop until the program quits (the process ends from
+    // inside the loop's last event); comes back only if the UI could not start.
+    app::run(settings, instance, &args);
     log::event("main returns");
 }

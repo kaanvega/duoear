@@ -37,6 +37,10 @@ pub struct Ctl {
     /// WASAPI loopback already follows it (measured), so applying it again would
     /// double the effect.
     pub sink_gain: AtomicI32,
+    /// Peak of the captured source since the last read, in thousandths
+    /// (0..=1000), taken before any volume, delay or sink gain. The capture
+    /// callback raises it with `fetch_max`; a reader takes it with `swap(0)`.
+    pub src_peak: AtomicI32,
 }
 
 impl Default for Ctl {
@@ -52,6 +56,7 @@ impl Default for Ctl {
             a_active: AtomicBool::new(true),
             b_active: AtomicBool::new(true),
             sink_gain: AtomicI32::new(1000),
+            src_peak: AtomicI32::new(0),
         }
     }
 }
@@ -73,6 +78,19 @@ impl Ctl {
             self.b_active.load(Relaxed)
         }
     }
+
+    /// Folds the largest absolute sample of a captured buffer into `src_peak`.
+    /// Runs on the capture thread.
+    pub fn note_source_peak(&self, data: &[f32]) {
+        self.src_peak.fetch_max(peak_milli(data), Relaxed);
+    }
+}
+
+/// Largest absolute sample of `data` in thousandths, limited to 0..=1000
+/// (NaN samples count as silence).
+pub fn peak_milli(data: &[f32]) -> i32 {
+    let peak = data.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    (peak * 1000.0).round().min(1000.0) as i32
 }
 
 /// How long output `idx` must hold audio back for a given offset. The offset
@@ -223,6 +241,20 @@ mod tests {
     fn queue_with(frames: usize) -> Queue {
         let q: VecDeque<[f32; 2]> = (0..frames).map(|i| [i as f32, -(i as f32)]).collect();
         Arc::new(Mutex::new(q))
+    }
+
+    #[test]
+    fn source_peak_keeps_the_largest_sample_until_read() {
+        let ctl = Ctl::default();
+        assert_eq!(ctl.src_peak.swap(0, Relaxed), 0);
+        ctl.note_source_peak(&[0.1, -0.5, 0.25]);
+        ctl.note_source_peak(&[0.2, 0.3]);
+        ctl.note_source_peak(&[]);
+        assert_eq!(ctl.src_peak.swap(0, Relaxed), 500, "largest magnitude, sign ignored");
+        assert_eq!(ctl.src_peak.load(Relaxed), 0, "reading resets it");
+        ctl.note_source_peak(&[3.0, f32::NAN]);
+        assert_eq!(ctl.src_peak.swap(0, Relaxed), 1000, "clipped input is limited to 1000");
+        assert_eq!(peak_milli(&[f32::NAN]), 0);
     }
 
     #[test]
