@@ -87,27 +87,17 @@ for (let i = 0; i <= NV; i++) for (let j = 0; j < NU; j++) SHELL.push(surf(i / N
 // Designed lines on the surface: each is a run of { p, n } samples, drawn where the surface faces the viewer.
 const curve = (u, v0, v1, n = 44) => Array.from({ length: n + 1 }, (_, i) => { const v = v0 + (v1 - v0) * i / n; return { p: surf(v, u), n: surfN(v, u) }; });
 const LINES = [
-  { pts: curve(-0.5, 12.5, VMAX - 0.05, 30).concat(curve(17.5, VMAX - 0.05, 0, 70)), a: 0.36 },   // the seam: over the crown and down the back
-  { pts: curve(2.5, 3.5, 15.5), a: 0.55 }, { pts: curve(32.5, 3.5, 15.5), a: 0.55 },              // where the face plane meets the cheeks
+  { pts: curve(17.5, VMAX - 0.05, 0, 70), a: 0.36 },   // the seam down the back of the head, from the crown to the base
 ];
 
-// ---------------------------------------------------------------- the face: brow ledge and block nose
+// ---------------------------------------------------------------- the face: a block nose, nothing else
 const FZ = -0.915;
-const box = (x0, x1, y0, y1, z0, z1) => {
-  const c = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
-  return [
-    [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]], [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
-    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]],
-    [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
-  ].map((ps) => facet(ps, c));
-};
 const NOSE = (() => {
-  const t = 0.085, b = 0.12, yt = 0.25, yb = -0.31, tip = -1.215, c = [0, -0.1, -0.98];
-  const T1 = [-t, yt, FZ - 0.045], T2 = [t, yt, FZ - 0.045], B1 = [-b, yb, tip], B2 = [b, yb, tip], M1 = [-b, yb, FZ], M2 = [b, yb, FZ], U1 = [-t, yt, FZ], U2 = [t, yt, FZ];
+  const t = 0.075, b = 0.12, yt = 0.24, yb = -0.31, tip = -1.215, c = [0, -0.1, -0.98];
+  const T1 = [-t, yt, FZ - 0.012], T2 = [t, yt, FZ - 0.012], B1 = [-b, yb, tip], B2 = [b, yb, tip], M1 = [-b, yb, FZ], M2 = [b, yb, FZ], U1 = [-t, yt, FZ], U2 = [t, yt, FZ];
   return [[T1, T2, B2, B1], [B1, B2, M2, M1], [T1, B1, M1, U1], [T2, U2, M2, B2]].map((ps) => facet(ps, c));
 })();
-const RELIEF = box(-0.34, 0.34, 0.255, 0.345, FZ - 0.045, FZ + 0.03).concat(NOSE);
-const EYES = [1, -1].map((s) => [[s * 0.385, 0.25, FZ], [s * 0.38, -0.1, FZ], [s * 0.13, -0.1, FZ]]);   // the outer and lower edge of each recessed eye plane
+const RELIEF = NOSE;
 
 // ---------------------------------------------------------------- the ears
 const EAR = { x: 0.776, y: -0.03, z: -0.02, flare: 0.25, uF: -0.15, lift: 0.028, thick: 0.05, size: 1.2, disc: 0.365 };
@@ -170,7 +160,7 @@ function create(container, opts) {
   const stroke = (qs, col, w, close) => { trace(qs, close); g.strokeStyle = col; g.lineWidth = w; g.stroke(); };
   const ink = (a = 1) => rgba(INK, a);
 
-  // The head, brow and nose are drawn as one outline: every shape is stroked at double width first and then all are
+  // The head and the nose are drawn as one outline: every shape is stroked at double width first and then all are
   // filled black, which wipes the strokes that fall inside another shape and leaves the outer half of the rest.
   function drawHead() {
     const toward = rot([0, 0, -1])[2] > 0, h = hull(SHELL.map(P));
@@ -183,9 +173,8 @@ function create(container, opts) {
         flush();
       }
     };
-    if (toward) {                                    // the face is on the near side: brow and nose sit on top of the head
+    if (toward) {                                    // the face is on the near side: the nose sits on top of the head
       stroke(h, ink(), LW * 2, true); fill(h); lines();
-      if (rot([0, 0, -1])[2] > 0.04) for (const e of EYES) stroke(e.map(P), ink(0.5), 1, false);
       for (const q of relief) stroke(q, ink(), LW * 2, true);
       for (const q of relief) fill(q);
       for (const q of relief) stroke(q, ink(0.5), 1, true);
