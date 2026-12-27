@@ -18,8 +18,8 @@
 
   /* ---------- body ----------
      The window's inner size is 420 x 716. Heights inside the 380 x 676 body (padding 20 / 18):
-     top 32 + display (10 + 204) + dial (6 + 250) + keys (8 + 82) + profile bar (10 + 36) = 638.
-     In setup the display takes the place of the dial and the bar: 204 + 6 + 250 + 10 + 36 = 506. */
+     top 32 + display (10 + 204) + dial (16 + 240) + keys (8 + 82) + profile bar (10 + 36) = 638.
+     In setup the display takes the place of the dial and the bar: 204 + 16 + 240 + 10 + 36 = 506. */
   .app { --mc: var(--green); --lv: 0; position: relative; flex: none; width: 380px; height: 676px; border-radius: 30px; padding: 20px 24px 18px; user-select: none; color: var(--low); overflow: clip;
     background: linear-gradient(172deg, #26262a 0%, #18181b 40%, #0f0f11 100%);
     box-shadow: 0 10px 18px rgba(0,0,0,.55), 0 2px 5px rgba(0,0,0,.5), 0 0 0 1px #000,
@@ -53,10 +53,10 @@
   #head { position: absolute; left: 0; top: 0; width: 332px; height: 506px; pointer-events: none; }
   .glass::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: 14px; background: linear-gradient(116deg, rgba(255,255,255,.055) 0, rgba(255,255,255,.015) 74px, rgba(255,255,255,0) 118px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.04); }
 
-  /* ---------- dial (drawn at 288 px, shown at 250) ---------- */
-  .stage { position: relative; flex: none; width: 250px; height: 250px; margin-top: 6px; clip-path: inset(-8px -40px -20px); overflow: clip; overflow-clip-margin: 40px;
+  /* ---------- dial (drawn at 288 px, shown at 240) ---------- */
+  .stage { position: relative; flex: none; width: 240px; height: 240px; margin-top: 16px; clip-path: inset(-8px -40px -20px); overflow: clip; overflow-clip-margin: 40px;
     transition: height .5s var(--ease), margin-top .5s var(--ease), clip-path .5s var(--ease), overflow-clip-margin .5s var(--ease), opacity .2s .3s, visibility 0s .3s; }
-  .disc { position: absolute; left: 0; top: 0; width: 288px; height: 288px; transform: scale(.868); transform-origin: 0 0; }
+  .disc { position: absolute; left: 0; top: 0; width: 288px; height: 288px; transform: scale(.8333); transform-origin: 0 0; }
   .groove { position: absolute; inset: 20px; border-radius: 50%; background: radial-gradient(circle, #000 62%, #060607 100%);
     box-shadow: inset 0 6px 14px #000, inset 0 -1px 0 rgba(255,255,255,.05), 0 1px 0 rgba(255,255,255,.12), 0 -1px 0 rgba(0,0,0,.9); }
   #ring { position: absolute; left: -32px; top: -32px; width: 352px; height: 352px; pointer-events: none; }
