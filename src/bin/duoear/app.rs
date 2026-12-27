@@ -179,6 +179,7 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         webview: None,
         hidden_since: None,
         page_busy: false,
+        page_again: false,
         web_context: WebContext::new(data_dir),
         proxy,
         #[cfg(windows)]
@@ -342,6 +343,8 @@ struct App {
     hidden_since: Option<Instant>,
     /// The page holds unsaved edits, so its webview must stay.
     page_busy: bool,
+    /// A page was shown before this one, so the next skips the start-up animation.
+    page_again: bool,
     web_context: WebContext,
     /// For the webview's IPC callback.
     proxy: EventLoopProxy<UserEvent>,
@@ -765,6 +768,7 @@ impl App {
             return;
         }
         self.webview = None;
+        self.page_again = true;
         self.destroy_webview_windows();
         self.ui_ready = false;
         self.force_push = false;
@@ -905,6 +909,7 @@ impl App {
             .with_background_color((0, 0, 0, 0))
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(false)
+            .with_initialization_script(if self.page_again { "window.duoearAgain=true" } else { "" })
             .with_html(HTML)
             .with_ipc_handler(move |req| handle_ipc(req.body(), &window, &shared, &proxy));
         #[cfg(windows)]

@@ -800,10 +800,11 @@ function touch(field) {
 // An ear counts as absent when its device is missing, not selected, or in error. "idle" (off or starting) is normal.
 const isAbs = (e) => e.state === 'missing' || e.state === 'unused' || e.state === 'error';
 const word = (state) => ({ missing: T('bağlı değil', 'not connected'), unused: T('seçilmedi', 'not set'), error: T('hata verdi', 'has an error') }[state]);
+let again = !!window.duoearAgain;                                               // the host threw the page away while hidden and built it anew: DuoEar did not just start
 function apply(s, force) {
   const now = performance.now(), ok = (f) => force || now - (local[f] ?? -1e9) >= 400;   // skip fields the user just changed
   if (s.lang && s.lang !== lang) { lang = s.lang === 'en' ? 'en' : 'tr'; relabel(); refresh(); if (su.open && !su.editing) renderChips(); pf.key = ''; }
-  if (ok('power') && s.power != null) { const p = !!s.power; if (p && !ui.power) ui.bootAt = now; ui.power = p; }
+  if (ok('power') && s.power != null) { const p = !!s.power; if (p && !ui.power) ui.bootAt = again ? now - 2000 : now; ui.power = p; again = false; }
   if (ok('offset') && s.offset != null) ui.d = clamp(Math.round(s.offset), -500, 500);
   if (ok('offset') && s.leUnset != null) ui.leUnset = !!s.leUnset;
   if (ok('volL') && s.volL != null) ui.vl = clamp(Math.round(s.volL), 0, 200);
@@ -942,6 +943,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key, mul = e.shiftKey ? 5 : 1; let used = true;
   if (k === 'ArrowRight' || k === 'ArrowUp') turn(MODES[ui.mode].step * mul);
   else if (k === 'ArrowLeft' || k === 'ArrowDown') turn(-MODES[ui.mode].step * mul);
+  else if (e.ctrlKey || e.altKey || e.metaKey) used = false;
   else if (k.length === 1 && '1234'.includes(k)) setMode(['gec', 'sol', 'sag', 'mod'][+k - 1]);
   else if (k === 't' || k === 'T') { if (!e.repeat) toggleTick(); }            // a held key must not flicker
   else if (k === 'l' || k === 'L') { if (!e.repeat) toggleLock(); }
