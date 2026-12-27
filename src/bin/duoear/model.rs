@@ -574,12 +574,18 @@ pub fn apply_profile_save(stored: &[Profile], src: &str, save: &ProfileSave) -> 
     Some((out, active))
 }
 
+/// A name as a menu shows it: a lone `&` would be taken as the mnemonic mark
+/// and disappear.
+fn menu_text(name: &str) -> String {
+    name.replace('&', "&&")
+}
+
 /// The check items of the tray's profile submenu from the `(id, name)` pairs:
 /// one per profile, the active one checked.
 pub fn profile_entries(profiles: &[(String, String)], active: Option<&str>) -> Vec<DeviceEntry> {
     profiles
         .iter()
-        .map(|(id, name)| DeviceEntry { label: name.clone(), id: profile_menu_id(id), checked: active == Some(id.as_str()) })
+        .map(|(id, name)| DeviceEntry { label: menu_text(name), id: profile_menu_id(id), checked: active == Some(id.as_str()) })
         .collect()
 }
 
@@ -679,7 +685,7 @@ pub fn device_entries(role: Role, devices: &[String], needle: &str, offer_none: 
         });
     }
     entries.extend(devices.iter().map(|name| DeviceEntry {
-        label: name.clone(),
+        label: menu_text(name),
         id: device_id(role, name),
         checked: duoear::session::name_matches(name, needle),
     }));
@@ -843,6 +849,16 @@ mod tests {
         assert_eq!(parse_command("win:close"), Some(Command::WinClose));
         assert_eq!(parse_command("devices"), Some(Command::Devices(true)));
         assert_eq!(parse_command("devices:off"), Some(Command::Devices(false)));
+    }
+
+    #[test]
+    fn an_ampersand_in_a_name_shows_in_the_menu() {
+        let profiles = [("p1".to_string(), "Ev & İş".to_string())];
+        assert_eq!(profile_entries(&profiles, None)[0].label, "Ev && İş");
+        let devices = ["Speakers (B&O)".to_string()];
+        let entry = &device_entries(Role::Right, &devices, "B&O", false)[0];
+        assert_eq!((entry.label.as_str(), entry.checked), ("Speakers (B&&O)", true));
+        assert_eq!(entry.id, "dev:a:Speakers (B&O)", "the id keeps the real name");
     }
 
     #[test]

@@ -298,10 +298,11 @@ impl Tray {
         if self.last_tooltip.as_ref() == Some(&view.tooltip) {
             return;
         }
-        if let Some(tray) = &self.icon {
-            let _ = tray.set_tooltip(Some(&view.tooltip));
+        // Remembered only when it took: while explorer.exe restarts it does
+        // not, and the icon comes back with whatever it last accepted.
+        if self.icon.as_ref().is_some_and(|tray| tray.set_tooltip(Some(&view.tooltip)).is_ok()) {
+            self.last_tooltip = Some(view.tooltip.clone());
         }
-        self.last_tooltip = Some(view.tooltip.clone());
     }
 
     /// Shows this picture. Called many times a second while sound plays; the
@@ -311,10 +312,12 @@ impl Tray {
             return;
         }
         if let (Some(tray), Some(i)) = (&self.icon, icon_for(face)) {
-            let _ = tray.set_icon(Some(i));
-            self.pictures += 1;
+            // As for the tooltip: tried again until it takes.
+            if tray.set_icon(Some(i)).is_ok() {
+                self.pictures += 1;
+                self.last_face = Some(face);
+            }
         }
-        self.last_face = Some(face);
     }
 
     /// Rebuilds the profile submenu (one check item per profile, then
