@@ -58,7 +58,7 @@ They work while the window is closed. Hold `Ctrl+Alt+Shift` and press:
 
 - Sound in videos arrives as late as your Bluetooth link. DuoEar keeps your ears together, but it cannot make Bluetooth faster, so lips may be slightly off.
 - If a program opens the hearing aid's microphone, classic Bluetooth drops to phone quality. Choose another microphone.
-- DuoEar speaks English and Turkish and follows the language of Windows; you can also choose in the settings. Version 0.1.0 is in Turkish only.
+- DuoEar speaks English and Turkish and follows the language of Windows; you can also choose in the settings.
 - DuoEar is not a medical device and does not change your hearing aid's settings.
 
 ## Status
