@@ -157,6 +157,36 @@ impl From<&Settings> for SessionConfig {
     }
 }
 
+/// Why managing the default output failed, as long as that still says something.
+#[derive(Debug, Default)]
+struct DefaultError {
+    text: Option<String>,
+    /// The default output could not be handed back: it stays reported after
+    /// management is switched off.
+    not_restored: bool,
+}
+
+impl DefaultError {
+    /// The default output was to be handed back.
+    fn restored(&mut self, result: Result<(), String>) {
+        self.not_restored = result.is_err();
+        self.text = result.err();
+    }
+
+    /// The sink was to be made the default output.
+    fn engaged(&mut self, result: Result<(), String>) {
+        self.not_restored = false;
+        self.text = result.err();
+    }
+
+    /// Management is off: a failure to take the output over no longer matters.
+    fn unmanaged(&mut self) {
+        if !self.not_restored {
+            self.text = None;
+        }
+    }
+}
+
 enum Cmd {
     SetDevices { src: String, a: String, b: String },
     SetManageDefault(bool),
@@ -429,6 +459,7 @@ struct Worker {
     link_was_down: [bool; 2],
     queues: [Queue; 2],
     guard: Option<DefaultGuard>,
+    default_error: DefaultError,
     /// Windows: the sink endpoint's master controls, polled for mute.
     #[cfg(windows)]
     sink_volume: Option<crate::endpoint_volume::EndpointVolume>,
@@ -454,6 +485,7 @@ impl Worker {
             link_was_down: [false, false],
             queues: [new_queue(), new_queue()],
             guard: None,
+            default_error: DefaultError::default(),
             #[cfg(windows)]
             sink_volume: None,
         }
@@ -512,25 +544,19 @@ impl Worker {
             let stale_sink = sink_name.is_some_and(|n| n != g.sink_name());
             if !want || stale_sink {
                 if let Some(mut g) = self.guard.take() {
-                    if let Err(e) = g.restore() {
-                        self.status.default_device_error = Some(e);
-                    }
+                    self.default_error.restored(g.restore());
                 }
             }
         }
         if want && self.guard.is_none() {
             if let Some(name) = sink_name {
-                match DefaultGuard::engage(name) {
-                    Ok(g) => {
-                        self.guard = Some(g);
-                        self.status.default_device_error = None;
-                    }
-                    Err(e) => self.status.default_device_error = Some(e),
-                }
+                let engaged = DefaultGuard::engage(name).map(|g| self.guard = Some(g));
+                self.default_error.engaged(engaged);
             }
         } else if !want {
-            self.status.default_device_error = None;
+            self.default_error.unmanaged();
         }
+        self.status.default_device_error = self.default_error.text.clone();
     }
 
     fn update_sink(&mut self, devices: &[(String, Device)], resolved: Option<&str>) {
@@ -979,6 +1005,23 @@ mod tests {
         assert_eq!(DeviceState::Playing.to_string(), "çalıyor");
         assert_eq!(DeviceState::Missing.to_string(), "bağlı değil");
         assert_eq!(DeviceState::Error("x".into()).to_string(), "hata: x");
+    }
+
+    #[test]
+    fn a_failed_restore_stays_reported_until_something_succeeds() {
+        let mut e = DefaultError::default();
+        e.restored(Err("stuck".into()));
+        e.unmanaged();
+        assert_eq!(e.text.as_deref(), Some("stuck"), "switching management off must not hide it");
+        e.engaged(Ok(()));
+        assert_eq!(e.text, None);
+        // A failure to take the output over is moot once management is off.
+        e.engaged(Err("no".into()));
+        e.unmanaged();
+        assert_eq!(e.text, None);
+        e.restored(Err("stuck".into()));
+        e.restored(Ok(()));
+        assert_eq!(e.text, None);
     }
 
     #[test]
