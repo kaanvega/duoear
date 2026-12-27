@@ -771,7 +771,7 @@ $('skeys').innerHTML = key('id="sk-sol" data-s="sol"', 'Sol kulağı göster|Sho
   + key('id="sk-kaydet" data-s="kaydet"', 'Kaydet|Save', 'Kaydet|Save', 'green', '<path d="M6 12.5l4 4 8-9"/>');
 
 // One dial, four parameters. `per` is dial degrees per unit.
-const acc = { v: 0 };
+const acc = { v: 0, mode: '' };
 const MODES = {
   gec: { label: 'Gecikme|Delay', unit: 'milisaniye|milliseconds', min: -500, max: 500, per: 0.6, step: 1, get: () => ui.d, set: (v) => { const n = clamp(Math.round(v), -500, 500); if (n !== ui.d) { ui.d = n; send('offset:' + n); touch('offset'); } }, angle: () => ui.d * 0.6 },
   sol: { label: 'Sol kulak sesi|Left ear volume', unit: 'yüzde|percent', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vl, set: (v) => { const n = Math.round(v); if (n !== ui.vl) { ui.vl = n; send('vol:L:' + n); touch('volL'); } }, angle: () => -135 + ui.vl * 1.35 },
@@ -802,7 +802,7 @@ const isAbs = (e) => e.state === 'missing' || e.state === 'unused' || e.state ==
 const word = (state) => ({ missing: T('bağlı değil', 'not connected'), unused: T('seçilmedi', 'not set'), error: T('hata verdi', 'has an error') }[state]);
 function apply(s, force) {
   const now = performance.now(), ok = (f) => force || now - (local[f] ?? -1e9) >= 400;   // skip fields the user just changed
-  if (s.lang && s.lang !== lang) { lang = s.lang === 'en' ? 'en' : 'tr'; relabel(); refresh(); pf.key = ''; }
+  if (s.lang && s.lang !== lang) { lang = s.lang === 'en' ? 'en' : 'tr'; relabel(); refresh(); if (su.open && !su.editing) renderChips(); pf.key = ''; }
   if (ok('power') && s.power != null) { const p = !!s.power; if (p && !ui.power) ui.bootAt = now; ui.power = p; }
   if (ok('offset') && s.offset != null) ui.d = clamp(Math.round(s.offset), -500, 500);
   if (ok('offset') && s.leUnset != null) ui.leUnset = !!s.leUnset;
@@ -886,7 +886,7 @@ function turn(dv, drag) {
   if (!ui.power) return;
   if (ui.mode === 'gec' && ui.locked) { nope(); return; }
   const m = MODES[ui.mode], was = +ui.stereo;
-  if (!drag) acc.v = m.get();
+  if (!drag || acc.mode !== ui.mode) { acc.v = m.get(); acc.mode = ui.mode; }  // also when a key changed the mode in the middle of a drag
   acc.v = clamp(acc.v + dv, m.min, m.max);
   m.set(acc.v);
   // The channel switch has two positions: it springs across, then needs a real turn back to flip again.
@@ -920,7 +920,7 @@ function sync(anim) {
 
 let last = null;
 const angAt = (e) => { const r = knob.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
-knob.addEventListener('pointerdown', (e) => { if (!ui.power || e.button !== 0) return; last = angAt(e); acc.v = MODES[ui.mode].get(); knob.setPointerCapture(e.pointerId); knob.classList.add('grab'); });
+knob.addEventListener('pointerdown', (e) => { if (!ui.power || e.button !== 0) return; last = angAt(e); acc.v = MODES[ui.mode].get(); acc.mode = ui.mode; knob.setPointerCapture(e.pointerId); knob.classList.add('grab'); });
 knob.addEventListener('pointermove', (e) => {
   if (last === null) return; const a = angAt(e); let da = a - last; if (da > 180) da -= 360; if (da < -180) da += 360; last = a;
   turn(da / MODES[ui.mode].per, true);
@@ -930,7 +930,7 @@ for (const n of ['pointerup', 'pointercancel']) knob.addEventListener(n, () => {
 knob.addEventListener('wheel', (e) => { e.preventDefault(); turn(((e.deltaY || e.deltaX) < 0 ? 1 : -1) * MODES[ui.mode].step * (e.shiftKey ? 5 : 1)); }, { passive: false });
 $('cls').addEventListener('click', () => send('win:close'));
 // Anywhere on the body that is not a control drags the window.
-app.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('button, .knob, .sv')) send('win:drag'); });
+app.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('button, .knob, .sv, .pv-body')) send('win:drag'); });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 $('keys').addEventListener('click', (e) => { const b = e.target.closest('.rk'); if (!b) return; if (b.dataset.m) { closePrefs(); setMode(b.dataset.m); } else if (b.id === 'tik') toggleTick(); else { closePrefs(); toggleLock(); } });
@@ -943,8 +943,8 @@ document.addEventListener('keydown', (e) => {
   if (k === 'ArrowRight' || k === 'ArrowUp') turn(MODES[ui.mode].step * mul);
   else if (k === 'ArrowLeft' || k === 'ArrowDown') turn(-MODES[ui.mode].step * mul);
   else if (k.length === 1 && '1234'.includes(k)) setMode(['gec', 'sol', 'sag', 'mod'][+k - 1]);
-  else if (k === 't' || k === 'T') toggleTick();
-  else if (k === 'l' || k === 'L') toggleLock();
+  else if (k === 't' || k === 'T') { if (!e.repeat) toggleTick(); }            // a held key must not flicker
+  else if (k === 'l' || k === 'L') { if (!e.repeat) toggleLock(); }
   else if (k === 'Escape' && !e.repeat) send('win:close');       // a held Esc that just closed setup must not hide too
   else used = false;
   if (used) { e.preventDefault(); e.stopPropagation(); }
@@ -1220,9 +1220,9 @@ window.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('pointerup', (e) => {
   if (!drag.row || e.pointerId !== drag.id) return;
-  const { on, over, name } = drag, i = +drag.row.dataset.i;
+  const { on, over, name } = drag;
   endDrag();
-  if (on) { if (over) assign(over, name); } else pickRow(i);
+  if (on) { if (over) assign(over, name); } else pickRow(su.rows.findIndex((r) => r.name === name));   // the list may have changed under the press
 });
 window.addEventListener('pointercancel', endDrag);
 
@@ -1231,8 +1231,12 @@ $('pbar').addEventListener('click', () => openSetup());
 $('chips').addEventListener('click', (e) => {
   if (e.target.tagName === 'INPUT') return;
   const c = e.target.closest('.chip'); if (!c) return;
-  const i = +c.dataset.i; if (i === su.sel) startEdit(); else selectProfile(i);
+  const i = +c.dataset.i; if (i === su.sel) { startEdit(); return; }
+  const inp = $('chips').querySelector('input'); if (su.editing && inp) endEdit(true, inp);
+  selectProfile(i);
 });
+// While a name is being typed, pressing on a chip must not blur the input first: that redraws the row and the click is lost.
+$('chips').addEventListener('mousedown', (e) => { if (su.editing && e.target.tagName !== 'INPUT' && e.target.closest('.chip')) e.preventDefault(); });
 $('chips').addEventListener('scroll', chipsOv);
 $('chips').addEventListener('wheel', (e) => { const c = $('chips'); if (c.scrollWidth > c.clientWidth) { c.scrollLeft += (e.deltaY || e.deltaX); e.preventDefault(); } }, { passive: false });
 $('list').addEventListener('click', (e) => {
@@ -1306,7 +1310,13 @@ $('gear').addEventListener('click', () => (pf.open ? closePrefs() : openPrefs())
 $('pback').addEventListener('click', closePrefs);
 for (const [f, id] of SW) $(id).addEventListener('click', () => { const v = !ui.prefs[f]; ui.prefs[f] = v; send(`set:${f}:${+v}`); touch('prefs'); renderPrefs(); });
 $('seg').addEventListener('click', (e) => { const s = e.target.closest('button'); if (!s) return; ui.prefs.language = s.dataset.l; send('set:language:' + s.dataset.l); touch('prefs'); renderPrefs(); });
-$('srcRow').addEventListener('click', () => { pf.src = !pf.src; renderPrefs(); if (pf.src) setTimeout(() => $('srcBox').scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 260); });
+$('srcRow').addEventListener('click', () => { pf.src = !pf.src; renderPrefs(); if (pf.src) setTimeout(showSources, 260); });
+// Scrolls the settings only. scrollIntoView would also shift the display around them (overflow: hidden) while it grows or shrinks.
+function showSources() {
+  if (!pf.open || !pf.src) return;
+  const body = $('pvb'), b = body.getBoundingClientRect(), s = $('srcBox').getBoundingClientRect(), by = Math.min(s.bottom - b.bottom, s.top - b.top);
+  if (by > 0) body.scrollBy({ top: by, behavior: 'smooth' });
+}
 
 // ---------- the head: one model for both screens ----------
 // On the main screen it sits at the right of the display, seen from behind, so left really is on the left. In setup it grows and turns to the ear in view.
@@ -1704,7 +1714,7 @@ function leave(x, y) { if (pf.open) closePrefs(); fly(app, x, y, true, 190, () =
 // ---------- the card by the tray ----------
 // While the window is closed the host shows it small and hands over what changed: { kind, ... } (see `note` in the protocol). The card stays a
 // moment, longer under the pointer, and a click opens DuoEar.
-const card = { on: false, ear: null, until: 0, timer: 0, over: false, x: 0, y: 0, dim: false };
+const card = { on: false, leaving: false, ear: null, until: 0, timer: 0, over: false, x: 0, y: 0, dim: false };
 const NOTE = {
   power: (n) => (n.on ? [T('DuoEar açık', 'DuoEar is on'), T('Ses iki kulağına birden gidiyor', 'Sound goes to both ears')] : [T('DuoEar kapalı', 'DuoEar is off'), T('Ses normal çalıyor', 'Sound plays as usual')]),
   profile: (n) => [n.name, T('Profil değişti', 'Profile changed')],
@@ -1716,6 +1726,8 @@ const NOTE = {
 function note(n, x, y) {
   const f = NOTE[n && n.kind]; if (!f) { send('note:done'); return; }
   const [title, sub] = f(n), fresh = !card.on, el = $('card');
+  if (card.leaving && moving) { moving.onfinish = null; moving.cancel(); moving = null; }   // the last card was on its way out: it stays for this one
+  card.leaving = false;
   card.on = true; card.x = x; card.y = y; card.ear = n.ear || null; card.dim = n.kind === 'power' && !n.on;
   document.documentElement.classList.add('note'); el.dataset.kind = n.kind; el.classList.toggle('left', n.ear === 'L');
   $('cardT').textContent = title; $('cardS').textContent = sub;
@@ -1727,10 +1739,10 @@ function note(n, x, y) {
   stay(n.kind === 'delay' ? 1500 : n.kind === 'lost' ? 4500 : 2600);
 }
 function stay(ms) { clearTimeout(card.timer); card.timer = setTimeout(() => { if (card.over) stay(700); else dropNote(); }, ms); }
-function dropNote() { clearTimeout(card.timer); if (card.on) fly($('card'), card.x, card.y, true, 190, () => { endNote(); send('note:done'); }); }
+function dropNote() { clearTimeout(card.timer); if (!card.on) return; card.leaving = true; fly($('card'), card.x, card.y, true, 190, () => { endNote(); send('note:done'); }); }
 function endNote() {
   if (!card.on) return;
-  clearTimeout(card.timer); card.on = card.over = false; card.ear = null; card.dim = false;
+  clearTimeout(card.timer); card.on = card.over = card.leaving = false; card.ear = null; card.dim = false;
   document.documentElement.classList.remove('note'); $('oled').after($('head')); if (head.gl && head.gl.resize) head.gl.resize(); head.key = ''; wake();
 }
 $('card').addEventListener('pointerenter', () => { card.over = true; });
