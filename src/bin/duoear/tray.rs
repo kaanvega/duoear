@@ -187,6 +187,11 @@ impl Tray {
         let click_shared = shared.clone();
         let last_click: Mutex<Option<Instant>> = Mutex::new(None);
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            // The pointer comes before the click, so the device menus are up to
+            // date by the time the menu opens.
+            if let TrayIconEvent::Enter { .. } = event {
+                click_shared.refresh_devices();
+            }
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 let mut last = last_click.lock().unwrap_or_else(|e| e.into_inner());
                 if last.is_some_and(|t| t.elapsed() < CLICK_DEBOUNCE) {
