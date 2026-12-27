@@ -21,11 +21,16 @@
 //! A missing device never stops the session; it is reported in [`Status`] and
 //! picked up again when it returns. While B is missing A plays with no added
 //! delay, and the other way round (see `Ctl::a_active` / `Ctl::b_active`).
+//!
+//! Each output's transport (see `transport`) decides the rest: an LE Audio one
+//! has its own delay (`Ctl::le_active`), no classic link check and, on Windows,
+//! a low-latency game audio stream (see `wasapi_out`).
 
 use crate::bluetooth::{self, PairedDevice};
 use crate::default_device::{self, DefaultGuard};
 use crate::engine::{self, Ctl, Queue, Reader};
 use crate::settings::Settings;
+use crate::transport::{self, Transport, TransportCache};
 use crate::{DEFAULT_A, DEFAULT_B, DEFAULT_SRC};
 use anyhow::{bail, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -74,11 +79,16 @@ pub struct DeviceStatus {
     /// Full name of the device the needle resolved to, if any.
     pub name: Option<String>,
     pub state: DeviceState,
+    /// How the device is attached, when Windows could tell.
+    pub transport: Option<Transport>,
+    /// The low-latency stream of an output: None when not wanted, else its
+    /// engine period in microseconds, or why the ordinary stream is used.
+    pub game_stream: Option<Result<u32, String>>,
 }
 
 impl DeviceStatus {
     fn new(needle: &str) -> Self {
-        Self { needle: needle.into(), name: None, state: DeviceState::Missing }
+        Self { needle: needle.into(), name: None, state: DeviceState::Missing, transport: None, game_stream: None }
     }
 }
 
@@ -103,6 +113,10 @@ pub struct SessionConfig {
     pub b: String,
     /// Windows only: make the sink the default output while the session runs.
     pub manage_default_device: bool,
+    /// Windows only: play LE Audio outputs on the low-latency stream.
+    pub le_low_latency: bool,
+    /// Testing: use the low-latency stream for both outputs, whatever they are.
+    pub force_game_stream: bool,
     /// Calibration (offset, mono, volumes) applied to the controls before audio starts.
     pub initial: Option<Settings>,
 }
@@ -114,6 +128,8 @@ impl Default for SessionConfig {
             a: DEFAULT_A.into(),
             b: DEFAULT_B.into(),
             manage_default_device: false,
+            le_low_latency: true,
+            force_game_stream: false,
             initial: None,
         }
     }
@@ -126,6 +142,8 @@ impl From<&Settings> for SessionConfig {
             a: s.a.clone(),
             b: s.b.clone(),
             manage_default_device: s.manage_default_device,
+            le_low_latency: s.le_low_latency,
+            force_game_stream: false,
             initial: Some(s.clone()),
         }
     }
@@ -134,6 +152,7 @@ impl From<&Settings> for SessionConfig {
 enum Cmd {
     SetDevices { src: String, a: String, b: String },
     SetManageDefault(bool),
+    SetLeLowLatency(bool),
     /// A stream reported an error: look at the devices soon.
     Wake,
     Stop,
@@ -204,6 +223,12 @@ impl Session {
     /// Turns default-output management on or off while running (Windows only).
     pub fn set_manage_default_device(&self, on: bool) {
         let _ = self.tx.send(Cmd::SetManageDefault(on));
+    }
+
+    /// Turns the low-latency stream for LE Audio outputs on or off while running
+    /// (Windows only).
+    pub fn set_le_low_latency(&self, on: bool) {
+        let _ = self.tx.send(Cmd::SetLeLowLatency(on));
     }
 
     /// Stops the streams, restores the default device and joins the audio
@@ -323,14 +348,24 @@ fn on_error(
     ctl: Arc<Ctl>,
     tx: Sender<Cmd>,
 ) -> impl FnMut(cpal::StreamError) + Send + 'static {
-    move |_e| {
-        if let Some(i) = active_idx {
-            ctl.set_active(i, false);
-        }
-        if !failed.swap(true, Relaxed) {
-            let _ = tx.send(Cmd::Wake);
-        }
+    move |_e| stream_failed(&failed, active_idx, &ctl, &tx)
+}
+
+fn stream_failed(failed: &AtomicBool, active_idx: Option<usize>, ctl: &Ctl, tx: &Sender<Cmd>) {
+    if let Some(i) = active_idx {
+        ctl.set_active(i, false);
     }
+    if !failed.swap(true, Relaxed) {
+        let _ = tx.send(Cmd::Wake);
+    }
+}
+
+/// Either kind of output stream. Only held: dropping it stops the sound.
+#[allow(dead_code)]
+enum OutStream {
+    Cpal(Stream),
+    #[cfg(windows)]
+    Game(crate::wasapi_out::GameStream),
 }
 
 struct OutSlot {
@@ -338,7 +373,11 @@ struct OutSlot {
     /// Sample rate of the sink the Reader was built for.
     src_rate: u32,
     failed: Arc<AtomicBool>,
-    _stream: Stream,
+    /// What the slot was built for; a change rebuilds it.
+    transport: Option<Transport>,
+    wanted_game: bool,
+    game_stream: Option<Result<u32, String>>,
+    _stream: OutStream,
 }
 
 struct SinkSlot {
@@ -354,6 +393,9 @@ struct Worker {
     src: String,
     needles: [String; 2],
     manage_default: bool,
+    le_low_latency: bool,
+    force_game_stream: bool,
+    transports: TransportCache,
     ctl: Arc<Ctl>,
     shared: Arc<Mutex<Status>>,
     tx: Sender<Cmd>,
@@ -377,6 +419,9 @@ impl Worker {
             src: config.src.clone(),
             needles: [config.a.clone(), config.b.clone()],
             manage_default: config.manage_default_device,
+            le_low_latency: config.le_low_latency,
+            force_game_stream: config.force_game_stream,
+            transports: TransportCache::default(),
             ctl,
             shared,
             tx,
@@ -426,8 +471,13 @@ impl Worker {
         self.update_sink(&devices, sink_name.as_deref());
         // The audio API cannot see a lost Bluetooth link; this can.
         let paired = bluetooth::paired_devices();
+        let names = devices.iter().map(|(n, _)| n.clone()).collect();
+        let transports = self.transports.refresh(names, Instant::now(), transport::render_transports).to_vec();
+        self.status.sink.transport =
+            self.status.sink.name.as_deref().and_then(|n| transport::transport_of(&transports, n));
         for idx in 0..2 {
-            self.update_output(idx, &devices, sink_name.as_deref(), &paired);
+            self.update_output(idx, &devices, sink_name.as_deref(), &paired, &transports);
+            self.update_le_active();
         }
         self.status.default_device_managed = self.guard.is_some() && default_device::SUPPORTED;
         *lock(&self.shared) = self.status.clone();
@@ -496,12 +546,23 @@ impl Worker {
         devices: &[(String, Device)],
         sink_name: Option<&str>,
         paired: &[PairedDevice],
+        transports: &[(String, Transport)],
     ) {
         let needle = self.needles[idx].clone();
         let resolved = find_device(devices, &needle);
         let resolved_name = resolved.as_ref().map(|(n, _)| n.clone());
+        // A running output keeps its transport while the lookup has no answer.
+        let transport = resolved_name.as_deref().and_then(|n| {
+            transport::transport_of(transports, n)
+                .or_else(|| self.out[idx].as_ref().filter(|o| o.name == n).and_then(|o| o.transport))
+        });
         // A Bluetooth output whose link is down (twice in a row) counts as absent.
-        let link = resolved_name.as_deref().and_then(|n| bluetooth::link_state(n, paired));
+        // Not for LE Audio: a dual-mode device streaming over it can show its
+        // classic link as down, and Windows drops a lost LE endpoint itself.
+        let link = resolved_name
+            .as_deref()
+            .filter(|_| transport != Some(Transport::LeAudio))
+            .and_then(|n| bluetooth::link_state(n, paired));
         let link_down = bluetooth::confirmed_down(&mut self.link_was_down[idx], link);
         let sink_rate = self.sink.as_ref().map(|s| s.src_rate);
 
@@ -516,12 +577,15 @@ impl Worker {
             _ => None,
         };
 
+        let wanted_game = self.wants_game(transport);
         if let Some(o) = &self.out[idx] {
             let keep = !link_down
                 && conflict.is_none()
                 && !o.failed.load(Relaxed)
                 && resolved_name.as_deref() == Some(o.name.as_str())
-                && sink_rate.map_or(true, |r| r == o.src_rate);
+                && sink_rate.map_or(true, |r| r == o.src_rate)
+                && transport == o.transport
+                && wanted_game == o.wanted_game;
             if !keep {
                 self.out[idx] = None;
                 self.ctl.set_active(idx, false);
@@ -535,7 +599,7 @@ impl Worker {
                 (Some(_), Some(c)) => DeviceState::Error(c),
                 (Some((name, dev)), None) => match sink_rate {
                     None => DeviceState::Error("yutak cihaz hazır değil, bekleniyor".into()),
-                    Some(rate) => match self.build_output(idx, name, dev, rate) {
+                    Some(rate) => match self.build_output(idx, name, dev, rate, transport) {
                         Ok(slot) => {
                             self.out[idx] = Some(slot);
                             self.ctl.set_active(idx, true);
@@ -545,9 +609,12 @@ impl Worker {
                     },
                 },
             };
+            let game_stream = self.out[idx].as_ref().and_then(|o| o.game_stream.clone());
             let st = self.out_status(idx);
             st.name = resolved_name;
             st.state = state;
+            st.transport = transport;
+            st.game_stream = game_stream;
         } else {
             let st = self.out_status(idx);
             st.name = resolved_name;
@@ -555,10 +622,55 @@ impl Worker {
         }
     }
 
-    fn build_output(&mut self, idx: usize, name: &str, device: &Device, src_rate: u32) -> Result<OutSlot> {
-        let cfg = output_config(device, name)?;
+    fn wants_game(&self, transport: Option<Transport>) -> bool {
+        cfg!(windows) && (self.force_game_stream || (self.le_low_latency && transport == Some(Transport::LeAudio)))
+    }
+
+    /// Tells the Readers (and front ends) whether the LE Audio delay applies.
+    fn update_le_active(&self) {
+        let le = (0..2).any(|idx| {
+            self.ctl.is_active(idx) && self.out[idx].as_ref().is_some_and(|o| o.transport == Some(Transport::LeAudio))
+        });
+        self.ctl.le_active.store(le, Relaxed);
+    }
+
+    fn build_output(
+        &mut self,
+        idx: usize,
+        name: &str,
+        device: &Device,
+        src_rate: u32,
+        transport: Option<Transport>,
+    ) -> Result<OutSlot> {
         // Anything left in the queue is old audio that must not be played.
         lock(&self.queues[idx]).clear();
+        let wanted_game = self.wants_game(transport);
+        let slot = |failed, game_stream, stream| OutSlot {
+            name: name.into(),
+            src_rate,
+            failed,
+            transport,
+            wanted_game,
+            game_stream,
+            _stream: stream,
+        };
+        // Why the low-latency stream is not used although it was wanted.
+        #[cfg(windows)]
+        let fallback = if wanted_game {
+            let failed = Arc::new(AtomicBool::new(false));
+            match self.start_game_stream(idx, name, src_rate, failed.clone()) {
+                Ok(s) => {
+                    let period = s.period_us();
+                    return Ok(slot(failed, Some(Ok(period)), OutStream::Game(s)));
+                }
+                Err(e) => Some(Err(e)),
+            }
+        } else {
+            None
+        };
+        #[cfg(not(windows))]
+        let fallback = None;
+        let cfg = output_config(device, name)?;
         let queue = self.queues[idx].clone();
         let ctl = self.ctl.clone();
         let failed = Arc::new(AtomicBool::new(false));
@@ -570,7 +682,27 @@ impl Worker {
             None,
         )?;
         stream.play()?;
-        Ok(OutSlot { name: name.into(), src_rate, failed, _stream: stream })
+        Ok(slot(failed, fallback, OutStream::Cpal(stream)))
+    }
+
+    #[cfg(windows)]
+    fn start_game_stream(
+        &self,
+        idx: usize,
+        name: &str,
+        src_rate: u32,
+        failed: Arc<AtomicBool>,
+    ) -> Result<crate::wasapi_out::GameStream, String> {
+        let queue = self.queues[idx].clone();
+        let (ctl, err_ctl, tx) = (self.ctl.clone(), self.ctl.clone(), self.tx.clone());
+        crate::wasapi_out::GameStream::start(
+            name,
+            move |rate, channels| {
+                let mut reader = Reader::new(idx, src_rate, rate, channels);
+                move |out: &mut [f32]| reader.fill(out, &queue, &ctl)
+            },
+            move || stream_failed(&failed, Some(idx), &err_ctl, &tx),
+        )
     }
 
     fn build_sink(&mut self, name: &str, device: &Device) -> Result<SinkSlot> {
@@ -682,6 +814,7 @@ impl Worker {
         self.out = [None, None];
         self.ctl.set_active(0, false);
         self.ctl.set_active(1, false);
+        self.ctl.le_active.store(false, Relaxed);
     }
 
     fn mark_internal_error(&mut self, what: &str) {
@@ -754,6 +887,10 @@ fn audio_thread(
                 worker.manage_default = on;
                 next = Instant::now();
             }
+            Ok(Cmd::SetLeLowLatency(on)) => {
+                worker.le_low_latency = on;
+                next = Instant::now();
+            }
             Ok(Cmd::Wake) => next = next.min(last_tick + WAKE_GAP),
             Err(RecvTimeoutError::Timeout) => {
                 let now = Instant::now();
@@ -822,6 +959,7 @@ mod tests {
         let c = SessionConfig::from(&s);
         assert_eq!((c.a.as_str(), c.b.as_str()), ("USB", ""));
         assert!(c.manage_default_device);
+        assert!(c.le_low_latency && !c.force_game_stream);
         assert_eq!(c.initial.unwrap().offset_ms, 150);
     }
 
@@ -835,6 +973,8 @@ mod tests {
             a: "zz-no-such-a".into(),
             b: "zz-no-such-b".into(),
             manage_default_device: false,
+            le_low_latency: true,
+            force_game_stream: false,
             initial: None,
         });
         let st = s.status();

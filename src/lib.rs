@@ -11,9 +11,12 @@ pub mod default_device;
 pub mod engine;
 pub mod session;
 pub mod settings;
+pub mod transport;
 
 #[cfg(windows)]
 pub mod endpoint_volume;
+#[cfg(windows)]
+pub mod wasapi_out;
 #[cfg(windows)]
 pub mod wincom;
 
@@ -22,6 +25,7 @@ pub use session::{
     list_output_devices, DeviceState, DeviceStatus, Session, SessionConfig, Status,
 };
 pub use settings::{Profile, Settings};
+pub use transport::Transport;
 
 #[cfg(target_os = "macos")]
 pub const DEFAULT_SRC: &str = "BlackHole";

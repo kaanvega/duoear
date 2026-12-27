@@ -575,7 +575,7 @@ mod tests {
     use super::*;
 
     fn status(needle: &str, state: DeviceState) -> DeviceStatus {
-        DeviceStatus { needle: needle.into(), name: None, state }
+        DeviceStatus { needle: needle.into(), name: None, state, transport: None, game_stream: None }
     }
 
     /// Settings with distinct values everywhere, so a swapped index shows up.
@@ -701,10 +701,10 @@ mod tests {
     #[test]
     fn state_carries_resolved_names_and_short_labels() {
         let st = Status {
-            a: DeviceStatus { needle: "Wired".into(), name: Some("Kulaklık (EarPods)".into()), state: DeviceState::Playing },
-            b: DeviceStatus { needle: "Aid".into(), name: None, state: DeviceState::Missing },
+            a: DeviceStatus { needle: "Wired".into(), name: Some("Kulaklık (EarPods)".into()), state: DeviceState::Playing, transport: None, game_stream: None },
+            b: DeviceStatus { needle: "Aid".into(), name: None, state: DeviceState::Missing, transport: None, game_stream: None },
             ..session_status(
-                DeviceStatus { needle: "Sink".into(), name: Some("VG27AQE5A (NVIDIA High Definition Audio)".into()), state: DeviceState::Playing },
+                DeviceStatus { needle: "Sink".into(), name: Some("VG27AQE5A (NVIDIA High Definition Audio)".into()), state: DeviceState::Playing, transport: None, game_stream: None },
                 status("", DeviceState::Missing),
                 status("", DeviceState::Missing),
             )
