@@ -323,7 +323,8 @@
         <button class="set" id="swOut" role="switch"><span class="st"><b data-t="Windows çıkışını yönet|Manage the Windows output"></b><small id="outNote"></small></span><span class="slot"><span class="nub"></span></span></button>
         <button class="set" id="srcRow" aria-expanded="false" aria-controls="srcBox"><span class="st"><b data-t="Ses kaynağı|Sound source"></b><small id="srcNow"></small></span><svg class="chev" viewBox="0 0 8 5" width="11" height="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg></button>
         <div class="srcbox" id="srcBox"><div><p data-t="Windows buraya çalar, DuoEar oradan alır. Dinlemediğin bir çıkış seç.|Windows plays here and DuoEar picks it up. Choose an output you do not listen to."></p><div id="srcList" role="radiogroup" data-a="Ses kaynağı|Sound source"></div></div></div>
-        <button class="set" id="swLow" role="switch"><span class="st"><b data-t="LE Audio’da düşük gecikme|Low latency for LE Audio"></b><small data-t="Ses kesilirse kapat|Turn off if the sound drops out"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swLow" role="switch"><span class="st"><b data-t="Düşük gecikmeli ses akışı|Low latency audio stream"></b><small data-t="Daha küçük tampon kullanır; ses kesilirse kapat|Uses smaller buffers; turn off if the sound drops out"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swBridge" role="switch"><span class="st"><b data-t="Video dudak senkronu köprüsü|Video lip-sync bridge"></b><small data-t="Tarayıcı eklentisine gecikmeyi iletir (127.0.0.1:41920)|Shares delay with the browser extension (127.0.0.1:41920)"></small></span><span class="slot"><span class="nub"></span></span></button>
         <h2 data-t="Kısayollar|Shortcuts"></h2>
         <p class="combo"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><span data-t="basılıyken, pencere kapalı olsa da|held down, window open or not"></span></p>
         <dl class="keysheet"><div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>5 ms</dd></div><div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>1 ms</dd></div><div><dt><kbd>T</kbd></dt><dd data-t="Test tıkı|Test tick"></dd></div><div><dt><kbd>D</kbd></dt><dd data-t="Aç, kapat|On, off"></dd></div></dl>
@@ -1277,7 +1278,7 @@ function setupKey(e) {
 // What concerns the whole program and is set once: a screen of its own behind the gear, next to the power switch. Every change applies at once.
 // The keys stay in reach: a parameter key leads straight back to that parameter, and the test tick helps while choosing the source.
 const pf = { open: false, src: false, key: '', at: 0 };
-const SW = [['autostart', 'swAuto'], ['live', 'swLive'], ['notes', 'swNotes'], ['output', 'swOut'], ['lowlat', 'swLow']];
+const SW = [['autostart', 'swAuto'], ['live', 'swLive'], ['notes', 'swNotes'], ['output', 'swOut'], ['lowlat', 'swLow'], ['bridge', 'swBridge']];
 function renderPrefs() {
   const p = ui.prefs, lost = ui.sink.state === 'missing' || ui.sink.state === 'error';
   $('gear').classList.toggle('alert', !pf.open && ui.power && (lost || ui.err != null));
@@ -1771,7 +1772,7 @@ if (!window.ipc) {
   const fake = {
     power: q.get('power') !== '0', busy: false, offset: first ? 0 : offset, volL: 100, volR: 100,
     stereo: q.get('stereo') === '1', tick: q.get('tick') === '1' && q.get('power') !== '0', locked: q.get('locked') === '1',
-    devs: DEV.map((d) => ({ ...d })), watching: false, prefs: { language: q.get('lang') || 'tr', autostart: true, live: true, notes: true, output: true, lowlat: true, version: '0.1.0', sources: [{ name: SINK.name, label: SINK.label, on: true }, { name: 'Monitör (HDMI)', label: 'Monitör', on: false }, { name: 'Hoparlör (USB Audio)', label: 'USB Audio', on: false }] },   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
+    devs: DEV.map((d) => ({ ...d })), watching: false, prefs: { language: q.get('lang') || 'tr', autostart: true, live: true, notes: true, output: true, lowlat: true, bridge: false, version: '0.1.0', sources: [{ name: SINK.name, label: SINK.label, on: true }, { name: 'Monitör (HDMI)', label: 'Monitör', on: false }, { name: 'Hoparlör (USB Audio)', label: 'USB Audio', on: false }] },   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
     profiles: first ? [] : [
       { id: 'p1', name: 'Ev', left: DEV[0].name, right: DEV[1].name, offset, volL: 100, volR: 100, stereo: false },
       { id: 'p2', name: 'Salon', left: DEV[0].name, right: DEV[2].name, offset: 40, volL: 100, volR: 100, stereo: false },

@@ -6,6 +6,7 @@
 use anyhow::{anyhow, bail, Result};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
+use duoear::bridge::{BridgeServer, BridgeSnapshot};
 use duoear::session::describe_devices;
 use duoear::settings;
 use duoear::transport::{render_transports, transport_of, uses_classic_link};
@@ -74,7 +75,7 @@ fn print_help() {
     println!("{}", tf!("  --b <AD>               Sol kulak (Bluetooth) cihaz adı parçası", "  --b <NAME>             Part of the name of the left ear's device (Bluetooth)"));
     println!("{}", tf!("  --manage-default       Windows varsayılan çıkışını oturum boyunca yutağa al", "  --manage-default       Make the sound source the Windows default output while running"));
     println!("{}", tf!("  --no-manage-default    Windows varsayılan çıkışını değiştirme", "  --no-manage-default    Leave the Windows default output alone"));
-    println!("{}", tf!("  --game-stream          İki çıkışta da düşük gecikmeli WASAPI akışı dene", "  --game-stream          Try the low latency WASAPI stream on both outputs"));
+    println!("{}", tf!("  --game-stream          Ayar ne olursa olsun düşük gecikmeli WASAPI akışı dene", "  --game-stream          Force the low latency WASAPI stream regardless of setting"));
     println!("{}", tf!("  --tick                 Test tıkı açık başlat", "  --tick                 Start with the test tick on"));
     println!("{}", tf!("  --seconds <N>          N saniye çalışıp çık (etkileşimsiz)", "  --seconds <N>          Run for N seconds, then quit (no keys)"));
     println!("{}", tf!("  -V, --version          Sürümü yazdır", "  -V, --version          Print the version"));
@@ -144,10 +145,28 @@ fn main() -> Result<()> {
     }
     config.force_game_stream = args.game_stream;
 
+    let bridge = if saved.lip_sync_bridge {
+        BridgeServer::start(duoear::bridge::DEFAULT_PORT).ok()
+    } else {
+        None
+    };
+    let profile_name = saved.active().map(|p| p.name.clone());
+
     let session = Session::start(config);
     let ctl = session.ctl();
     if args.tick {
         ctl.tick.store(true, Relaxed);
+    }
+    if let Some(b) = &bridge {
+        b.update(BridgeSnapshot::from_live(
+            true,
+            ctl.a_active.load(Relaxed),
+            ctl.b_active.load(Relaxed),
+            ctl.effective_offset_ms(),
+            ctl.cushion_ms(),
+            ctl.le_active.load(Relaxed),
+            profile_name.clone(),
+        ));
     }
 
     let interactive = args.seconds.is_none();
@@ -159,13 +178,14 @@ fn main() -> Result<()> {
     println!("{}", tf!("M: mono/stereo   T: test tık   [ ]: kablolu ses   ; ': BT ses   Q: çıkış", "M: mono/stereo   T: test tick   [ ]: wired volume   ; ': BT volume   Q: quit"));
     println!();
 
-    let run = ui_loop(&session, &mut shown, args.seconds);
+    let run = ui_loop(&session, &mut shown, args.seconds, bridge.as_ref(), profile_name.as_deref());
     if interactive && matches!(run, Ok(true)) {
         let mut s = settings::load();
         s.update_from_ctl(&ctl);
         s.save();
     }
     // Stops the streams and restores the default device before returning.
+    drop(bridge);
     drop(session);
     run.map(|_| ())
 }
@@ -193,7 +213,13 @@ fn print_devices(status: &Status, eol: &str) {
 }
 
 /// Returns `Ok(true)` if the user changed any persisted calibration control.
-fn ui_loop(session: &Session, shown: &mut Status, seconds: Option<u64>) -> Result<bool> {
+fn ui_loop(
+    session: &Session,
+    shown: &mut Status,
+    seconds: Option<u64>,
+    bridge: Option<&BridgeServer>,
+    profile_name: Option<&str>,
+) -> Result<bool> {
     let ctl = session.ctl();
     let interactive = seconds.is_none();
     if interactive {
@@ -225,6 +251,17 @@ fn ui_loop(session: &Session, shown: &mut Status, seconds: Option<u64>) -> Resul
                 print!("{}", if interactive { "\r\n" } else { "" });
                 print_devices(&now, if interactive { "\r\n" } else { "\n" });
                 *shown = now;
+            }
+            if let Some(b) = bridge {
+                b.update(BridgeSnapshot::from_live(
+                    true,
+                    ctl.a_active.load(Relaxed),
+                    ctl.b_active.load(Relaxed),
+                    ctl.effective_offset_ms(),
+                    ctl.cushion_ms(),
+                    ctl.le_active.load(Relaxed),
+                    profile_name.map(String::from),
+                ));
             }
             print_status(&ctl, interactive)?;
         }
@@ -317,6 +354,11 @@ fn print_status(ctl: &Ctl, same_line: bool) -> Result<()> {
             ctl.ppm[i].load(Relaxed),
             ctl.peak[i].swap(0, Relaxed),
         );
+    }
+    let underruns = ctl.underruns.load(Relaxed);
+    line += &tf!(" | tampon {:.1} ms", " | cushion {:.1} ms", ctl.cushion_ms());
+    if underruns > 0 {
+        line += &tf!(" (kesinti {})", " (underruns {})", underruns);
     }
     let mut out = std::io::stdout();
     if same_line {

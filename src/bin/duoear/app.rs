@@ -34,7 +34,9 @@ use crate::state::{Shared, WindowCmd};
 use crate::tray::{Tray, TrayView};
 use crate::Args;
 use duoear::bluetooth::PairedDevice;
+use duoear::bridge::{BridgeServer, BridgeSnapshot};
 use duoear::{Settings, Status, Transport};
+use std::sync::atomic::Ordering::Relaxed;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -187,6 +189,8 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         instance,
         tray: None,
         hotkeys: None,
+        bridge: None,
+        bridge_failed: false,
         exit_after: args.exit_after,
         start_tick: args.tick,
         show_at_start: args.show,
@@ -309,6 +313,7 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::Autostart(on) => shared.set_autostart(on),
         Command::ManageDefault(on) => shared.set_manage_default(on),
         Command::LeLowLatency(on) => shared.set_le_low_latency(on),
+        Command::LipSyncBridge(on) => shared.set_lip_sync_bridge(on),
         Command::TrayLive(on) => shared.set_tray_live(on),
         Command::TrayNotes(on) => shared.set_tray_notes(on),
         Command::Language(language) => shared.set_language(language),
@@ -356,6 +361,8 @@ struct App {
     /// Created at `StartCause::Init`, on this thread.
     tray: Option<Tray>,
     hotkeys: Option<Hotkeys>,
+    bridge: Option<BridgeServer>,
+    bridge_failed: bool,
     exit_after: Option<u64>,
     /// `--tick`: switch the test tick on as soon as the session runs.
     start_tick: bool,
@@ -592,9 +599,31 @@ impl App {
             self.shared.refresh_devices();
         }
 
-        let (settings, busy, tick, status, devices, paired, transports, autostart, setup_requested) = {
+        let (settings, busy, tick, status, devices, paired, transports, autostart, setup_requested, bridge_snap) = {
             let mut c = self.shared.lock();
             let setup_requested = self.ui_ready && std::mem::take(&mut c.setup_requested);
+            let bridge_snap = if let Some(s) = &c.session {
+                let ctl = s.ctl();
+                BridgeSnapshot::from_live(
+                    c.settings.enabled,
+                    ctl.a_active.load(Relaxed),
+                    ctl.b_active.load(Relaxed),
+                    ctl.effective_offset_ms(),
+                    ctl.cushion_ms(),
+                    ctl.le_active.load(Relaxed),
+                    c.settings.active().map(|p| p.name.clone()),
+                )
+            } else {
+                BridgeSnapshot::from_live(
+                    false,
+                    false,
+                    false,
+                    c.settings.offset_ms,
+                    duoear::engine::CUSHION_MS,
+                    false,
+                    c.settings.active().map(|p| p.name.clone()),
+                )
+            };
             (
                 c.settings.clone(),
                 c.busy,
@@ -605,8 +634,31 @@ impl App {
                 c.transports.clone(),
                 c.autostart,
                 setup_requested,
+                bridge_snap,
             )
         };
+        if settings.lip_sync_bridge {
+            if self.bridge.is_none() && !self.bridge_failed {
+                match BridgeServer::start(duoear::bridge::DEFAULT_PORT) {
+                    Ok(srv) => {
+                        log::event(&format!("bridge: listening on 127.0.0.1:{}", srv.port()));
+                        self.bridge = Some(srv);
+                    }
+                    Err(e) => {
+                        log::event(&format!("bridge: {e}"));
+                        self.bridge_failed = true;
+                    }
+                }
+            }
+            if let Some(b) = &self.bridge {
+                b.update(bridge_snap);
+            }
+        } else {
+            if self.bridge.take().is_some() {
+                log::event("bridge: stopped");
+            }
+            self.bridge_failed = false;
+        }
         self.running = status.is_some();
         self.push_devices(devices.as_deref(), &paired, &transports, &settings.src);
         if let Some(tray) = &mut self.tray {
@@ -1031,6 +1083,7 @@ impl App {
             "level pushes: {}, largest level: {:.3}, icon pictures: {pictures}",
             self.level_pushes, self.level_max
         ));
+        self.bridge = None;
         self.shared.shutdown();
         self.tray = None;
         self.hotkeys = None;

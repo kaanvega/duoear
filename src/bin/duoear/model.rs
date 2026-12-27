@@ -105,6 +105,7 @@ pub enum Command {
     Autostart(bool),
     ManageDefault(bool),
     LeLowLatency(bool),
+    LipSyncBridge(bool),
     TrayLive(bool),
     TrayNotes(bool),
     Language(Language),
@@ -163,6 +164,7 @@ pub fn parse_command(msg: &str) -> Option<Command> {
         ["set", "autostart", v] => Some(Command::Autostart(parse_flag(v)?)),
         ["set", "output", v] => Some(Command::ManageDefault(parse_flag(v)?)),
         ["set", "lowlat", v] => Some(Command::LeLowLatency(parse_flag(v)?)),
+        ["set", "bridge", v] => Some(Command::LipSyncBridge(parse_flag(v)?)),
         ["set", "live", v] => Some(Command::TrayLive(parse_flag(v)?)),
         ["set", "language", v] => Some(Command::Language(Language::from_code(v)?)),
         ["set", "notes", v] => Some(Command::TrayNotes(parse_flag(v)?)),
@@ -382,6 +384,7 @@ pub fn settings_json(settings: &Settings, autostart: Option<bool>, devices: Opti
         "autostart": autostart,
         "output": duoear::default_device::SUPPORTED.then_some(settings.manage_default_device),
         "lowlat": cfg!(windows).then_some(settings.le_low_latency),
+        "bridge": settings.lip_sync_bridge,
         "live": settings.tray_live,
         "notes": settings.tray_notes,
         "language": settings.language.code(),
@@ -1493,5 +1496,16 @@ mod tests {
         assert_eq!(Role::Right.title(), "Sağ kulak (kablolu)");
         assert_eq!(Role::Left.title(), "Sol kulak (işitme cihazı)");
         assert_eq!(Role::Sink.title(), "Ses kaynağı (yutak)");
+    }
+
+    #[test]
+    fn lip_sync_bridge_setting_parses_and_appears_in_settings_json() {
+        assert_eq!(parse_command("set:bridge:1"), Some(Command::LipSyncBridge(true)));
+        assert_eq!(parse_command("set:bridge:0"), Some(Command::LipSyncBridge(false)));
+        assert_eq!(parse_command("set:bridge:2"), None);
+        let mut s = settings();
+        assert_eq!(settings_json(&s, None, None)["bridge"], false);
+        s.lip_sync_bridge = true;
+        assert_eq!(settings_json(&s, None, None)["bridge"], true);
     }
 }

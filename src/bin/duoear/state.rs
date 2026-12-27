@@ -565,6 +565,14 @@ impl Shared {
         self.repaint();
     }
 
+    pub fn set_lip_sync_bridge(&self, on: bool) {
+        let mut c = self.lock();
+        c.settings.lip_sync_bridge = on;
+        c.mark_dirty();
+        drop(c);
+        self.repaint();
+    }
+
     pub fn set_tray_live(&self, on: bool) {
         let mut c = self.lock();
         c.settings.tray_live = on;

@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>DuoEar Lip-Sync</title>
+<style>
+  :root {
+    --green: #3bd16f;
+    --blue: #2d8cff;
+    --orange: #ff7a2a;
+    --amber: #ffb020;
+    --hi: #f1f1f4;
+    --mid: #a2a2ab;
+    --low: #74747d;
+    --rule: rgba(255, 255, 255, .08);
+    --font: Bahnschrift, 'DIN Alternate', 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 316px;
+    background: #121215;
+    color: var(--hi);
+    font-family: var(--font);
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    padding: 16px 16px 14px;
+    background: linear-gradient(172deg, #242428 0%, #161619 45%, #0f0f11 100%);
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  .dots {
+    display: flex;
+    gap: 3px;
+  }
+  .dots i {
+    width: 6px;
+    height: 12px;
+    border-radius: 3px;
+    display: block;
+  }
+  .dots .l { background: var(--blue); }
+  .dots .r { background: var(--orange); }
+  .sw {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: none;
+    border: 0;
+    color: var(--mid);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 0;
+  }
+  .slot {
+    position: relative;
+    width: 42px;
+    height: 22px;
+    border-radius: 11px;
+    background: #050506;
+    box-shadow: inset 0 1px 3px #000, 0 0 0 1px rgba(255,255,255,.08);
+    transition: background .18s;
+  }
+  .nub {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    background: linear-gradient(#ededf0, #a4a4ab);
+    transition: left .18s cubic-bezier(.3, 1.35, .5, 1);
+  }
+  .sw.on .slot { background: #1d5a33; }
+  .sw.on .nub { left: 22px; }
+  .sw.on { color: var(--hi); }
+
+  .oled {
+    background: #000;
+    border-radius: 12px;
+    padding: 13px 14px 12px;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 1px 0 rgba(255,255,255,.1);
+    margin-bottom: 12px;
+  }
+  .oled-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .label {
+    font-size: 11.5px;
+    color: var(--green);
+    font-weight: 600;
+    letter-spacing: .02em;
+  }
+  .label.off { color: var(--low); }
+  .label.warn { color: var(--amber); }
+  .pill {
+    font-size: 11px;
+    color: var(--mid);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .pill i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--low);
+  }
+  .pill.ok i { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .pill.warn i { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+
+  .big {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin: 4px 0 6px;
+  }
+  .big strong {
+    font-size: 38px;
+    line-height: 1;
+    font-weight: 300;
+    color: var(--green);
+    font-variant-numeric: tabular-nums;
+  }
+  .big.dim strong { color: var(--low); }
+  .big span {
+    font-size: 13px;
+    color: var(--low);
+  }
+  .meta {
+    font-size: 12px;
+    color: var(--mid);
+    line-height: 1.35;
+  }
+  .meta.warn { color: var(--amber); }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-top: 1px solid var(--rule);
+    gap: 10px;
+  }
+  .row-t {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .row-t b {
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .row-t small {
+    font-size: 11.5px;
+    color: var(--low);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .slider-block {
+    padding: 8px 0 4px;
+    border-top: 1px solid var(--rule);
+  }
+  .slider-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    margin-bottom: 6px;
+  }
+  .slider-val {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+    color: var(--hi);
+  }
+  .mini {
+    border: 0;
+    border-radius: 6px;
+    background: #232328;
+    color: var(--mid);
+    font: inherit;
+    font-size: 11px;
+    padding: 2px 7px;
+    cursor: pointer;
+  }
+  .mini:hover { color: #fff; background: #2e2e35; }
+  input[type=range] {
+    width: 100%;
+    accent-color: var(--green);
+    cursor: pointer;
+    margin: 0;
+  }
+  .foot {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--low);
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">
+      <span class="dots"><i class="l"></i><i class="r"></i></span>
+      <span>DuoEar Lip-Sync</span>
+    </div>
+    <button class="sw" id="swEnabled" role="switch" aria-checked="true">
+      <span class="slot"><span class="nub"></span></span>
+    </button>
+  </div>
+
+  <div class="oled">
+    <div class="oled-top">
+      <span class="label" id="oledLabel"></span>
+      <span class="pill" id="connPill"><i></i><span id="connText"></span></span>
+    </div>
+    <div class="big" id="bigBox">
+      <strong id="delayNum">0</strong>
+      <span>ms</span>
+    </div>
+    <div class="meta" id="tabMeta"></div>
+  </div>
+
+  <div class="slider-block" id="trimBlock">
+    <div class="slider-hdr">
+      <span id="trimLabel"></span>
+      <span class="slider-val">
+        <span id="trimVal">0 ms</span>
+        <button class="mini" id="trimReset">0</button>
+      </span>
+    </div>
+    <input type="range" id="trimRange" min="-100" max="100" step="5" value="0">
+  </div>
+
+  <div class="row">
+    <div class="row-t">
+      <b id="manualTitle"></b>
+      <small id="manualSub"></small>
+    </div>
+    <button class="sw" id="swManual" role="switch" aria-checked="false">
+      <span class="slot"><span class="nub"></span></span>
+    </button>
+  </div>
+
+  <div class="slider-block" id="manualBlock" hidden>
+    <div class="slider-hdr">
+      <span id="manualValLabel"></span>
+      <span class="slider-val"><span id="manualVal">185 ms</span></span>
+    </div>
+    <input type="range" id="manualRange" min="0" max="500" step="5" value="185">
+  </div>
+
+  <div class="row" id="siteRow" hidden>
+    <div class="row-t">
+      <b id="siteTitle"></b>
+      <small id="siteHost"></small>
+    </div>
+    <button class="sw" id="swSite" role="switch" aria-checked="true">
+      <span class="slot"><span class="nub"></span></span>
+    </button>
+  </div>
+
+  <div class="foot">
+    <span id="bridgeInfo">127.0.0.1:41920</span>
+    <button class="mini" id="btnRetry"></button>
+  </div>
+</div>
+<script src="popup.js"></script>
+</body>
+</html>

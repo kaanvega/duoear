@@ -81,8 +81,11 @@ pub struct Settings {
     pub b: String,
     /// Windows only: make the sink the default output while the session runs.
     pub manage_default_device: bool,
-    /// Windows only: play LE Audio outputs on a low-latency game audio stream.
+    /// Windows only: play outputs on a low-latency WASAPI stream.
     pub le_low_latency: bool,
+    /// Expose a local loopback HTTP bridge (`127.0.0.1:41920`) for the
+    /// browser lip-sync extension. Off unless the user asks for it.
+    pub lip_sync_bridge: bool,
     /// Tray GUI: the tray icon moves with the sound.
     pub tray_live: bool,
     /// Tray GUI: a small card appears by the tray when something changes while
@@ -115,6 +118,7 @@ impl Default for Settings {
             b: DEFAULT_B.into(),
             manage_default_device: false,
             le_low_latency: true,
+            lip_sync_bridge: false,
             tray_live: true,
             tray_notes: true,
             language: Language::Auto,
@@ -361,6 +365,7 @@ impl Settings {
                     s.manage_default_device = value.parse().unwrap_or(s.manage_default_device)
                 }
                 "le_low_latency" => s.le_low_latency = value.parse().unwrap_or(s.le_low_latency),
+                "lip_sync_bridge" => s.lip_sync_bridge = value.parse().unwrap_or(s.lip_sync_bridge),
                 "tray_live" => s.tray_live = value.parse().unwrap_or(s.tray_live),
                 "tray_notes" => s.tray_notes = value.parse().unwrap_or(s.tray_notes),
                 "language" => s.language = Language::from_code(value).unwrap_or(s.language),
@@ -387,7 +392,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         let mut text = format!(
-            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nle_low_latency={}\ntray_live={}\ntray_notes={}\nlanguage={}\nenabled={}\nlocked={}\n",
+            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nle_low_latency={}\nlip_sync_bridge={}\ntray_live={}\ntray_notes={}\nlanguage={}\nenabled={}\nlocked={}\n",
             self.offset_ms,
             self.mono,
             self.vol[0],
@@ -397,6 +402,7 @@ impl Settings {
             one_line(&self.b),
             self.manage_default_device,
             self.le_low_latency,
+            self.lip_sync_bridge,
             self.tray_live,
             self.tray_notes,
             self.language.code(),
@@ -519,6 +525,7 @@ mod tests {
             b: "Phonak".into(),
             manage_default_device: true,
             le_low_latency: false,
+            lip_sync_bridge: true,
             tray_live: false,
             tray_notes: false,
             language: Language::English,
@@ -550,6 +557,7 @@ mod tests {
         assert!(!s.locked, "a file without the key means unlocked");
         assert_eq!(s.offset_le_ms, None);
         assert!(s.le_low_latency, "a file without the key means on");
+        assert!(!s.lip_sync_bridge, "a file without the key means off: no port opens unasked");
     }
 
     #[test]

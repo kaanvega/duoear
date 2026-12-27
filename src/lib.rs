@@ -7,6 +7,7 @@
 //! GUI) only start a session, poll its status and adjust the controls.
 
 pub mod bluetooth;
+pub mod bridge;
 pub mod default_device;
 pub mod engine;
 pub mod i18n;
