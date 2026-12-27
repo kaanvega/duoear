@@ -97,7 +97,7 @@ impl Items {
         );
         let le_low_latency = CheckMenuItem::with_id(
             model::ID_LE_LOW_LATENCY,
-            t!("LE Audio'da düşük gecikme", "Low latency for LE Audio"),
+            t!("Düşük gecikmeli ses akışı", "Low latency audio stream"),
             true,
             shared.lock().settings.le_low_latency,
             None,

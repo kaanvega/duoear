@@ -2,18 +2,35 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicI32};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32};
 use std::sync::{Arc, Mutex};
 
 /// Stereo frames at the sink's sample rate, waiting to be played.
 pub type Queue = Arc<Mutex<VecDeque<[f32; 2]>>>;
 
-/// Safety buffer every output keeps, so capture jitter never starves it.
+/// Safety buffer every output keeps by default (and the upper cap when adapting).
 pub const CUSHION_MS: f64 = 20.0;
+/// Lower bound for the adaptive safety buffer when low-latency streams run.
+pub const MIN_CUSHION_MS: f64 = 6.0;
+const CUSHION_STEP_TENTHS: i32 = 20; // +2.0 ms on underrun
+const CUSHION_RELAX_TENTHS: i32 = 10; // -1.0 ms after clean playback
+const CUSHION_MAX_TENTHS: i32 = 200; // 20.0 ms cap
 /// Queue errors above this are fixed by jumping instead of by speed change.
 const JUMP_MS: f64 = 40.0;
 /// Largest speed change used to follow clock drift (0.5 %: inaudible).
 const MAX_ADJ: f64 = 0.005;
+
+/// Recommended shared cushion floor in ms for the given capture period.
+pub fn recommended_cushion_ms(capture_period_us: Option<u32>, low_latency: bool) -> f64 {
+    if !low_latency {
+        return CUSHION_MS;
+    }
+    let Some(us) = capture_period_us else {
+        return CUSHION_MS;
+    };
+    let ms = (us as f64 / 1000.0 + 3.5).clamp(MIN_CUSHION_MS, CUSHION_MS);
+    (ms * 10.0).round() / 10.0
+}
 
 /// Live controls and read-outs shared between the UI and the audio threads.
 /// Index 0 = output A (wired, right ear), 1 = output B (Bluetooth, left ear).
@@ -48,6 +65,13 @@ pub struct Ctl {
     /// (0..=1000), taken before any volume, delay or sink gain. The capture
     /// callback raises it with `fetch_max`; a reader takes it with `swap(0)`.
     pub src_peak: AtomicI32,
+    /// Shared safety buffer in tenths of a millisecond (both ears use the same
+    /// value so adapting it never shifts the L/R offset).
+    pub cushion_tenths: AtomicI32,
+    /// Lower bound the adaptive cushion may relax down to, in tenths of a ms.
+    pub cushion_min_tenths: AtomicI32,
+    /// Count of mid-playback buffer underruns (rate-limited by each reader).
+    pub underruns: AtomicU32,
 }
 
 impl Default for Ctl {
@@ -66,6 +90,9 @@ impl Default for Ctl {
             b_active: AtomicBool::new(true),
             sink_gain: AtomicI32::new(1000),
             src_peak: AtomicI32::new(0),
+            cushion_tenths: AtomicI32::new(CUSHION_MAX_TENTHS),
+            cushion_min_tenths: AtomicI32::new(CUSHION_MAX_TENTHS),
+            underruns: AtomicU32::new(0),
         }
     }
 }
@@ -73,6 +100,34 @@ impl Default for Ctl {
 impl Ctl {
     /// `offset_le_ms` value for "not calibrated".
     pub const NO_LE_OFFSET: i32 = i32::MIN;
+
+    /// Current shared safety cushion in milliseconds.
+    pub fn cushion_ms(&self) -> f64 {
+        self.cushion_tenths.load(Relaxed).clamp(0, CUSHION_MAX_TENTHS) as f64 / 10.0
+    }
+
+    /// Sets the adaptive cushion floor and resets the live cushion to it.
+    pub fn set_cushion_floor_ms(&self, ms: f64) {
+        let tenths = (ms.clamp(MIN_CUSHION_MS, CUSHION_MS) * 10.0).round() as i32;
+        self.cushion_min_tenths.store(tenths, Relaxed);
+        self.cushion_tenths.store(tenths, Relaxed);
+    }
+
+    /// Records a mid-playback underrun and widens the shared cushion by 2 ms (up to 20 ms).
+    pub fn on_underrun(&self) {
+        self.underruns.fetch_add(1, Relaxed);
+        let _ = self.cushion_tenths.try_update(Relaxed, Relaxed, |cur| {
+            Some((cur + CUSHION_STEP_TENTHS).min(CUSHION_MAX_TENTHS))
+        });
+    }
+
+    /// Relaxes the shared cushion by 1 ms down toward its floor.
+    pub fn relax_cushion(&self) {
+        let floor = self.cushion_min_tenths.load(Relaxed).clamp(0, CUSHION_MAX_TENTHS);
+        let _ = self.cushion_tenths.try_update(Relaxed, Relaxed, |cur| {
+            (cur > floor).then(|| (cur - CUSHION_RELAX_TENTHS).max(floor))
+        });
+    }
 
     /// The delay in effect right now.
     pub fn effective_offset_ms(&self) -> i32 {
@@ -151,6 +206,7 @@ pub fn tick_sample(frame: u64, rate: u32) -> f32 {
 pub struct Reader {
     idx: usize,
     src_rate: f64,
+    dst_rate: u64,
     ratio: f64,
     channels: usize,
     playing: bool,
@@ -164,6 +220,12 @@ pub struct Reader {
     gain: Option<f32>,
     /// Largest gain change per output frame (a full glide takes about 5 ms).
     gain_step: f32,
+    /// Output frames played cleanly since the last underrun or relaxation.
+    clean_frames: u64,
+    /// Last observed `Ctl::underruns` count.
+    last_underruns: u32,
+    /// Remaining output frames before this reader may report another underrun.
+    underrun_cooldown_frames: u64,
 }
 
 impl Reader {
@@ -171,6 +233,7 @@ impl Reader {
         Self {
             idx,
             src_rate: src_rate as f64,
+            dst_rate: dst_rate as u64,
             ratio: src_rate as f64 / dst_rate as f64,
             channels,
             playing: false,
@@ -180,6 +243,9 @@ impl Reader {
             ema: 0.0,
             gain: None,
             gain_step: (1.0 / (0.005 * dst_rate as f64)) as f32,
+            clean_frames: 0,
+            last_underruns: 0,
+            underrun_cooldown_frames: 0,
         }
     }
 
@@ -197,7 +263,7 @@ impl Reader {
             ctl.a_active.load(Relaxed),
             ctl.b_active.load(Relaxed),
         );
-        let target = (CUSHION_MS + delay) * self.src_rate / 1000.0;
+        let target = (ctl.cushion_ms() + delay) * self.src_rate / 1000.0;
         let need = frames as f64 * self.ratio;
         let jump = JUMP_MS * self.src_rate / 1000.0;
         let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -239,6 +305,7 @@ impl Reader {
         let gain_target = ctl.sink_gain.load(Relaxed) as f32 / 1000.0;
         let mut gain = self.gain.unwrap_or(gain_target);
         let mut peak = 0.0f32;
+        let mut starved = false;
 
         for frame in out.chunks_exact_mut(self.channels) {
             while self.frac >= 1.0 {
@@ -246,6 +313,9 @@ impl Reader {
                 match q.pop_front() {
                     Some(f) => self.next = f,
                     None => {
+                        if self.playing {
+                            starved = true;
+                        }
                         self.playing = false;
                         self.next = [0.0; 2];
                     }
@@ -269,6 +339,34 @@ impl Reader {
         }
 
         self.gain = Some(gain);
+        let n_frames = frames as u64;
+        if self.underrun_cooldown_frames > 0 {
+            self.underrun_cooldown_frames = self.underrun_cooldown_frames.saturating_sub(n_frames);
+        }
+        if starved {
+            self.clean_frames = 0;
+            if self.underrun_cooldown_frames == 0 {
+                ctl.on_underrun();
+                self.underrun_cooldown_frames = self.dst_rate / 2;
+            }
+            self.last_underruns = ctl.underruns.load(Relaxed);
+        } else {
+            let now_underruns = ctl.underruns.load(Relaxed);
+            if now_underruns != self.last_underruns {
+                self.last_underruns = now_underruns;
+                self.clean_frames = 0;
+            } else {
+                self.clean_frames = self.clean_frames.saturating_add(n_frames);
+                let relax_after = self.dst_rate.saturating_mul(30);
+                if relax_after > 0 && self.clean_frames >= relax_after {
+                    let designated = self.idx == 0 || !ctl.a_active.load(Relaxed);
+                    if designated {
+                        ctl.relax_cushion();
+                    }
+                    self.clean_frames = 0;
+                }
+            }
+        }
         let err = q.len() as f64 - target;
         self.ema += (err - self.ema) * 0.01;
         self.report(ctl, q.len(), adj, peak);
@@ -543,5 +641,104 @@ mod tests {
         *q.lock().unwrap() = VecDeque::from(vec![[0.0f32, 0.0]; 3000]);
         r.fill(&mut out, &q, &ctl);
         assert!(out.iter().all(|s| *s == 0.0), "stale sample leaked after silence gap");
+    }
+
+    #[test]
+    fn recommended_cushion_scales_with_capture_period_and_low_latency() {
+        assert_eq!(recommended_cushion_ms(Some(2667), false), CUSHION_MS);
+        assert_eq!(recommended_cushion_ms(None, true), CUSHION_MS);
+        assert_eq!(recommended_cushion_ms(Some(2667), true), 6.2);
+        assert_eq!(recommended_cushion_ms(Some(10000), true), 13.5);
+        assert_eq!(recommended_cushion_ms(Some(0), true), MIN_CUSHION_MS);
+        assert_eq!(recommended_cushion_ms(Some(25000), true), CUSHION_MS);
+    }
+
+    #[test]
+    fn low_cushion_plays_with_only_floor_plus_one_buffer() {
+        let ctl = Ctl::default();
+        ctl.mono.store(false, Relaxed);
+        ctl.set_cushion_floor_ms(6.0);
+        // 6 ms + 10 ms buffer = 768 frames at 48 kHz (far below the 20 ms default).
+        let q = queue_with(48000 * 6 / 1000 + 480 + 10);
+        let mut r = Reader::new(0, 48000, 48000, 2);
+        let mut out = vec![0.0f32; 960];
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().any(|s| *s != 0.0), "must play at 6 ms cushion");
+    }
+
+    #[test]
+    fn mid_playback_underrun_widens_shared_cushion_with_cooldown_and_cap() {
+        let ctl = Ctl::default();
+        ctl.mono.store(false, Relaxed);
+        ctl.set_cushion_floor_ms(6.0);
+        assert_eq!(ctl.cushion_tenths.load(Relaxed), 60);
+
+        let mut r0 = Reader::new(0, 48000, 48000, 2);
+        let mut r1 = Reader::new(1, 48000, 48000, 2);
+        let mut out = vec![0.0f32; 960]; // 480 frames = 10 ms per buffer
+        // Start playback with 6 ms cushion + one 10 ms buffer + margin, then drain dry.
+        let q = queue_with(48000 * 6 / 1000 + 480 + 10);
+        r0.fill(&mut out, &q, &ctl);
+        assert_eq!(ctl.underruns.load(Relaxed), 0, "first buffer plays cleanly");
+        r0.fill(&mut out, &q, &ctl);
+        assert_eq!(ctl.underruns.load(Relaxed), 1, "second buffer runs dry mid-playback");
+        assert_eq!(ctl.cushion_tenths.load(Relaxed), 80, "+2.0 ms step");
+
+        // A second underrun inside the 500 ms cooldown does not bump again.
+        *q.lock().unwrap() = (0..(48000 * 8 / 1000 + 480 + 10)).map(|i| [i as f32, -(i as f32)]).collect();
+        r0.fill(&mut out, &q, &ctl);
+        r0.fill(&mut out, &q, &ctl);
+        assert_eq!(ctl.underruns.load(Relaxed), 1, "cooldown suppressed duplicate bump");
+        assert_eq!(ctl.cushion_tenths.load(Relaxed), 80);
+
+        // Both readers observe the same widened cushion (zero L/R drift).
+        let q1 = queue_with(48000 * 7 / 1000 + 480); // enough for 6 ms, NOT enough for 8 ms
+        let mut out1 = vec![1.0f32; 960];
+        r1.fill(&mut out1, &q1, &ctl);
+        assert!(out1.iter().all(|s| *s == 0.0), "other ear also waits for shared 8 ms cushion");
+
+        // Capped at 20.0 ms.
+        for _ in 0..20 {
+            ctl.on_underrun();
+        }
+        assert_eq!(ctl.cushion_tenths.load(Relaxed), 200);
+    }
+
+    #[test]
+    fn clean_playback_relaxes_cushion_down_to_floor() {
+        let ctl = Ctl::default();
+        ctl.set_cushion_floor_ms(6.0);
+        ctl.cushion_tenths.store(80, Relaxed); // 8.0 ms after an earlier underrun
+
+        let mut r = Reader::new(0, 48000, 48000, 2);
+        let q = queue_with(48000);
+        let mut out = vec![0.0f32; 9600]; // 4800 frames = 100 ms per call
+        // 30 s = 300 calls of 100 ms
+        for _ in 0..300 {
+            if q.lock().unwrap().len() < 10000 {
+                let mut guard = q.lock().unwrap();
+                guard.extend(std::iter::repeat([0.1f32, 0.1]).take(4800));
+            }
+            r.fill(&mut out, &q, &ctl);
+        }
+        assert_eq!(ctl.cushion_tenths.load(Relaxed), 70, "relaxed by -1.0 ms after 30 s");
+
+        for _ in 0..300 {
+            if q.lock().unwrap().len() < 10000 {
+                let mut guard = q.lock().unwrap();
+                guard.extend(std::iter::repeat([0.1f32, 0.1]).take(4800));
+            }
+            r.fill(&mut out, &q, &ctl);
+        }
+        assert_eq!(ctl.cushion_tenths.load(Relaxed), 60, "reached floor");
+
+        for _ in 0..300 {
+            if q.lock().unwrap().len() < 10000 {
+                let mut guard = q.lock().unwrap();
+                guard.extend(std::iter::repeat([0.1f32, 0.1]).take(4800));
+            }
+            r.fill(&mut out, &q, &ctl);
+        }
+        assert_eq!(ctl.cushion_tenths.load(Relaxed), 60, "does not go below floor");
     }
 }

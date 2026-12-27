@@ -1,6 +1,10 @@
-//! Low-latency render stream for LE Audio outputs (Windows only): event-driven
-//! shared-mode WASAPI, tagged as game audio. cpal cannot set a stream category
-//! or ask for a small engine period, hence this.
+//! Low-latency WASAPI streams (Windows only):
+//! - [`GameStream`]: event-driven shared-mode render tagged as game audio with
+//!   the smallest engine period via `IAudioClient3`. Used for outputs and the
+//!   sink keepalive (lowering the sink endpoint's engine period for loopback).
+//! - [`LoopbackStream`]: event-driven shared-mode loopback capture using
+//!   standard `IAudioClient::Initialize` (since `IAudioClient3::InitializeSharedAudioStream`
+//!   rejects `AUDCLNT_STREAMFLAGS_LOOPBACK`).
 //!
 //! LE Audio uses the BAP "High reliability" QoS for media playback and "Low
 //! latency" QoS for video game playback, and Windows learns the use from the
@@ -17,9 +21,10 @@ use std::time::Duration;
 use windows::core::{w, Interface, GUID, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Media::Audio::{
-    AudioCategory_GameMedia, AudioClientProperties, IAudioClient, IAudioClient2, IAudioClient3, IAudioRenderClient,
-    IMMDevice, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMOPTIONS_NONE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    AudioCategory_GameMedia, AudioClientProperties, IAudioCaptureClient, IAudioClient, IAudioClient2, IAudioClient3,
+    IAudioRenderClient, IMMDevice, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMOPTIONS_NONE, WAVEFORMATEX,
+    WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::{CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::System::Threading::{
@@ -28,6 +33,7 @@ use windows::Win32::System::Threading::{
 
 /// Longest wait for the stream to start, and for it to stop on drop.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
+const LOOPBACK_START_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 /// Without a buffer event for this long, ask whether the device is still there.
 const EVENT_TIMEOUT_MS: u32 = 500;
@@ -341,6 +347,241 @@ fn stream_thread<M, F, E>(
         let e = match result {
             Ok(Err(e)) => e,
             _ => t!("akış başlamadan durdu", "the stream stopped before it started").into(),
+        };
+        let _ = ready.send(Err(e));
+    } else if failed {
+        on_error();
+    }
+}
+
+fn default_device_period_us(client: &IAudioClient) -> u32 {
+    let mut hns = 0i64;
+    // SAFETY: getter on an initialised client.
+    let _ = unsafe { client.GetDevicePeriod(Some(&mut hns), None) };
+    (hns.max(0) / 10) as u32
+}
+
+/// An initialised, not yet started loopback capture stream. Field order matches
+/// release order.
+struct LoopbackInternal {
+    capture: IAudioCaptureClient,
+    client: IAudioClient,
+    ready: Event,
+    channels: usize,
+    rate: u32,
+    period_us: u32,
+}
+
+impl LoopbackInternal {
+    fn open(name: &str) -> Result<Self, String> {
+        let dev = wincom::find_render_device(name)?.ok_or_else(|| tf!("cihaz bulunamadı: {name}", "device not found: {name}"))?;
+        // SAFETY: activating a documented interface on an MMDevice.
+        let client: IAudioClient = unsafe { dev.Activate(CLSCTX_ALL, None) }
+            .map_err(|e| tf!("yakalama istemcisi açılamadı: {e}", "could not open the capture client: {e}"))?;
+        // SAFETY: the client is live; the result is owned by `MixFormat`.
+        let format = MixFormat(unsafe { client.GetMixFormat() }.map_err(|e| tf!("biçim okunamadı: {e}", "could not read the format: {e}"))?);
+        let (rate, channels) = format.float_layout()?;
+        // IAudioClient3::InitializeSharedAudioStream rejects LOOPBACK, so we use
+        // standard Initialize; a GameStream keepalive already running on the same
+        // sink endpoint lowers the shared engine period for this loopback too.
+        // SAFETY: `format` is the live mix format; zero durations request the
+        // engine's current shared period.
+        unsafe {
+            client
+                .Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                    0,
+                    0,
+                    format.0,
+                    None,
+                )
+                .map_err(|e| tf!("yakalama akışı açılamadı: {e}", "could not open the capture stream: {e}"))?;
+        }
+        let period_us = match client.cast::<IAudioClient3>() {
+            Ok(c3) => {
+                let mut cur_format: *mut WAVEFORMATEX = std::ptr::null_mut();
+                let mut cur_period = 0u32;
+                // SAFETY: valid out-pointers on an initialised shared-mode client.
+                let res = unsafe { c3.GetCurrentSharedModeEnginePeriod(&mut cur_format, &mut cur_period) };
+                if !cur_format.is_null() {
+                    // SAFETY: allocated by COM with CoTaskMemAlloc.
+                    unsafe { CoTaskMemFree(Some(cur_format as *const _)) };
+                }
+                if res.is_ok() && cur_period > 0 {
+                    (cur_period as u64 * 1_000_000 / rate as u64) as u32
+                } else {
+                    default_device_period_us(&client)
+                }
+            }
+            Err(_) => default_device_period_us(&client),
+        };
+        let ready = Event::new()?;
+        // SAFETY: calls on an initialised event-driven client; the event outlives it.
+        let capture: IAudioCaptureClient = unsafe {
+            client.SetEventHandle(ready.0).map_err(|e| tf!("olay bağlanamadı: {e}", "could not attach the event: {e}"))?;
+            client.GetService().map_err(|e| tf!("yakalama hizmeti alınamadı: {e}", "could not get the capture service: {e}"))?
+        };
+        Ok(Self { capture, client, ready, channels, rate, period_us })
+    }
+
+    fn run(&self, stop: &Event, on_data: &mut dyn FnMut(&[f32])) -> Result<(), String> {
+        let gone = |e: windows::core::Error| tf!("yakalama akışı koptu: {e}", "the capture stream broke off: {e}");
+        // SAFETY: starting an initialised loopback client.
+        unsafe { self.client.Start().map_err(gone)? };
+        let handles = [stop.0, self.ready.0];
+        let mut silent_buf: Vec<f32> = Vec::new();
+        loop {
+            // SAFETY: both handles stay open for the whole loop.
+            let wait = unsafe { WaitForMultipleObjects(&handles, false, EVENT_TIMEOUT_MS) };
+            if wait == WAIT_OBJECT_0 {
+                return Ok(());
+            }
+            if wait != WAIT_TIMEOUT && wait.0 != WAIT_OBJECT_0.0 + 1 {
+                return Err(t!("yakalama akışı beklenirken hata", "error while waiting for the capture stream").into());
+            }
+            loop {
+                // SAFETY: getter on a started capture client.
+                let packet = unsafe { self.capture.GetNextPacketSize() }.map_err(gone)?;
+                if packet == 0 {
+                    break;
+                }
+                let mut data_ptr: *mut u8 = std::ptr::null_mut();
+                let mut num_frames = 0u32;
+                let mut flags = 0u32;
+                // SAFETY: out-pointers are valid; buffer is released before next call.
+                unsafe {
+                    self.capture
+                        .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
+                        .map_err(gone)?;
+                }
+                let samples = num_frames as usize * self.channels;
+                if samples > 0 {
+                    if (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data_ptr.is_null() {
+                        silent_buf.resize(samples, 0.0);
+                        silent_buf[..samples].fill(0.0);
+                        on_data(&silent_buf[..samples]);
+                    } else {
+                        // SAFETY: GetBuffer handed out `num_frames` of the f32 mix format
+                        // (checked in `open`), valid until ReleaseBuffer.
+                        let data = unsafe { std::slice::from_raw_parts(data_ptr as *const f32, samples) };
+                        on_data(data);
+                    }
+                }
+                // SAFETY: matches the preceding GetBuffer call.
+                unsafe { self.capture.ReleaseBuffer(num_frames).map_err(gone)? };
+            }
+        }
+    }
+}
+
+impl Drop for LoopbackInternal {
+    fn drop(&mut self) {
+        // SAFETY: stopping a client is valid whether or not it was started.
+        let _ = unsafe { self.client.Stop() };
+    }
+}
+
+/// A running event-driven WASAPI loopback capture stream. Dropping it stops the stream.
+pub struct LoopbackStream {
+    stop: Arc<Event>,
+    done: Receiver<()>,
+    handle: Option<JoinHandle<()>>,
+    rate: u32,
+    channels: usize,
+    period_us: u32,
+}
+
+impl LoopbackStream {
+    pub fn start<M, F, E>(name: &str, make_on_data: M, on_error: E) -> Result<Self, String>
+    where
+        M: FnOnce(u32, usize) -> F + Send + 'static,
+        F: FnMut(&[f32]),
+        E: FnOnce() + Send + 'static,
+    {
+        let stop = Arc::new(Event::new()?);
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (done_tx, done) = mpsc::channel();
+        let (name, thread_stop) = (name.to_string(), stop.clone());
+        let handle = std::thread::Builder::new()
+            .name("duoear-loopback".into())
+            .spawn(move || loopback_thread(&name, &thread_stop, make_on_data, on_error, ready_tx, done_tx))
+            .map_err(|e| tf!("yakalama iş parçacığı başlatılamadı: {e}", "could not start the capture thread: {e}"))?;
+        let mut stream = LoopbackStream { stop, done, handle: Some(handle), rate: 0, channels: 0, period_us: 0 };
+        match ready_rx.recv_timeout(LOOPBACK_START_TIMEOUT) {
+            Ok(Ok((rate, channels, period_us))) => {
+                stream.rate = rate;
+                stream.channels = channels;
+                stream.period_us = period_us;
+                Ok(stream)
+            }
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(t!("yakalama akışı zamanında başlamadı", "the capture stream did not start in time").into()),
+        }
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    pub fn period_us(&self) -> u32 {
+        self.period_us
+    }
+}
+
+impl Drop for LoopbackStream {
+    fn drop(&mut self) {
+        // SAFETY: the event is open as long as `self.stop` is held.
+        let _ = unsafe { SetEvent(self.stop.0) };
+        if self.done.recv_timeout(STOP_TIMEOUT) == Err(RecvTimeoutError::Disconnected) {
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+}
+
+fn loopback_thread<M, F, E>(
+    name: &str,
+    stop: &Event,
+    make_on_data: M,
+    on_error: E,
+    ready: Sender<Result<(u32, usize, u32), String>>,
+    _done: Sender<()>,
+) where
+    M: FnOnce(u32, usize) -> F,
+    F: FnMut(&[f32]),
+    E: FnOnce(),
+{
+    let _com = ComGuard::new();
+    let _priority = ProAudio::join();
+    let stream = match LoopbackInternal::open(name) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    };
+    let mut on_data = make_on_data(stream.rate, stream.channels);
+    let mut started = false;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        stream.run(stop, &mut |data| {
+            if !started {
+                started = true;
+                let _ = ready.send(Ok((stream.rate, stream.channels, stream.period_us)));
+            }
+            on_data(data);
+        })
+    }));
+    let failed = !matches!(result, Ok(Ok(())));
+    if !started {
+        let e = match result {
+            Ok(Err(e)) => e,
+            _ => t!("yakalama akışı başlamadan durdu", "the capture stream stopped before it started").into(),
         };
         let _ = ready.send(Err(e));
     } else if failed {

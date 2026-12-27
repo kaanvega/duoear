@@ -433,12 +433,30 @@ struct OutSlot {
     _stream: OutStream,
 }
 
+/// Either kind of keepalive stream on the sink. Only held: dropping it stops the stream.
+#[allow(dead_code)]
+enum KeepaliveStream {
+    Cpal(Stream),
+    #[cfg(windows)]
+    Game(crate::wasapi_out::GameStream),
+}
+
+/// Either kind of capture stream on the sink. Only held: dropping it stops the stream.
+#[allow(dead_code)]
+enum CaptureStream {
+    Cpal(Stream),
+    #[cfg(windows)]
+    Loopback(crate::wasapi_out::LoopbackStream),
+}
+
 struct SinkSlot {
     name: String,
     src_rate: u32,
     failed: Arc<AtomicBool>,
-    _keepalive: Stream,
-    _capture: Stream,
+    wanted_low_latency: bool,
+    capture_period_us: Option<u32>,
+    _keepalive: KeepaliveStream,
+    _capture: CaptureStream,
 }
 
 /// Everything the audio thread owns.
@@ -460,6 +478,9 @@ struct Worker {
     queues: [Queue; 2],
     guard: Option<DefaultGuard>,
     default_error: DefaultError,
+    /// Last cushion floor pushed to `ctl`, in tenths of a ms (so `tick` never
+    /// clobbers adaptive underrun bumps while the sink period stays the same).
+    last_cushion_floor_tenths: Option<i32>,
     /// Windows: the sink endpoint's master controls, polled for mute.
     #[cfg(windows)]
     sink_volume: Option<crate::endpoint_volume::EndpointVolume>,
@@ -486,6 +507,7 @@ impl Worker {
             queues: [new_queue(), new_queue()],
             guard: None,
             default_error: DefaultError::default(),
+            last_cushion_floor_tenths: None,
             #[cfg(windows)]
             sink_volume: None,
         }
@@ -534,8 +556,19 @@ impl Worker {
             self.update_output(idx, &devices, sink_name.as_deref(), &paired, &transports);
             self.update_le_active();
         }
+        self.update_cushion_floor();
         self.status.default_device_managed = self.guard.is_some() && default_device::SUPPORTED;
         *lock(&self.shared) = self.status.clone();
+    }
+
+    fn update_cushion_floor(&mut self) {
+        let capture_period = self.sink.as_ref().and_then(|s| s.capture_period_us);
+        let floor = engine::recommended_cushion_ms(capture_period, self.wants_low_latency());
+        let tenths = (floor * 10.0).round() as i32;
+        if self.last_cushion_floor_tenths != Some(tenths) {
+            self.last_cushion_floor_tenths = Some(tenths);
+            self.ctl.set_cushion_floor_ms(floor);
+        }
     }
 
     fn update_default_device(&mut self, sink_name: Option<&str>) {
@@ -560,8 +593,11 @@ impl Worker {
     }
 
     fn update_sink(&mut self, devices: &[(String, Device)], resolved: Option<&str>) {
+        let wanted_low_latency = self.wants_low_latency();
         if let Some(s) = &self.sink {
-            let gone = s.failed.load(Relaxed) || resolved != Some(s.name.as_str());
+            let gone = s.failed.load(Relaxed)
+                || resolved != Some(s.name.as_str())
+                || s.wanted_low_latency != wanted_low_latency;
             if gone {
                 // Streams first; outputs keep running (silently) until the new
                 // sink shows up, and are rebuilt if its sample rate differs.
@@ -571,21 +607,23 @@ impl Worker {
         }
         if self.sink.is_none() {
             self.status.sink.name = resolved.map(String::from);
-            self.status.sink.state = match resolved {
-                None => DeviceState::Error(sink_missing_text(&self.src)),
+            let (state, game_stream) = match resolved {
+                None => (DeviceState::Error(sink_missing_text(&self.src)), None),
                 Some(name) => {
                     let dev = devices.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone());
-                    match dev.map(|d| self.build_sink(name, &d)) {
-                        Some(Ok(slot)) => {
+                    match dev.map(|d| self.build_sink(name, &d, wanted_low_latency)) {
+                        Some(Ok((slot, gs))) => {
                             self.sink = Some(slot);
                             self.open_sink_volume(name);
-                            DeviceState::Playing
+                            (DeviceState::Playing, gs)
                         }
-                        Some(Err(e)) => DeviceState::Error(format!("{e:#}")),
-                        None => DeviceState::Missing,
+                        Some(Err(e)) => (DeviceState::Error(format!("{e:#}")), None),
+                        None => (DeviceState::Missing, None),
                     }
                 }
             };
+            self.status.sink.state = state;
+            self.status.sink.game_stream = game_stream;
         }
     }
 
@@ -624,7 +662,7 @@ impl Worker {
             _ => None,
         };
 
-        let wanted_game = self.wants_game(transport);
+        let wanted_game = self.wants_low_latency();
         if let Some(o) = &mut self.out[idx] {
             let keep = !link_down
                 && conflict.is_none()
@@ -673,8 +711,8 @@ impl Worker {
         }
     }
 
-    fn wants_game(&self, transport: Option<Transport>) -> bool {
-        cfg!(windows) && (self.force_game_stream || (self.le_low_latency && transport == Some(Transport::LeAudio)))
+    fn wants_low_latency(&self) -> bool {
+        cfg!(windows) && (self.force_game_stream || self.le_low_latency)
     }
 
     /// Tells the Readers (and front ends) whether the LE Audio delay applies.
@@ -695,7 +733,7 @@ impl Worker {
     ) -> Result<OutSlot> {
         // Anything left in the queue is old audio that must not be played.
         lock(&self.queues[idx]).clear();
-        let wanted_game = self.wants_game(transport);
+        let wanted_game = self.wants_low_latency();
         let slot = |failed, game_stream, stream| OutSlot {
             name: name.into(),
             src_rate,
@@ -756,70 +794,122 @@ impl Worker {
         )
     }
 
-    fn build_sink(&mut self, name: &str, device: &Device) -> Result<SinkSlot> {
-        // Keep-alive/tick config (sink output side) and capture config (may differ on macOS).
-        let ka_cfg = output_config(device, name)?;
-        let ka_rate = ka_cfg.sample_rate.0;
-        let ka_ch = ka_cfg.channels as usize;
-        let (cap_dev, cap_cfg) = capture_source(device, &ka_cfg, &self.src)?;
-        // The queues hold audio at the capture rate, so the Readers resample from it.
-        let src_rate = cap_cfg.sample_rate.0;
-        let cap_ch = cap_cfg.channels as usize;
+    fn build_sink(
+        &mut self,
+        name: &str,
+        device: &Device,
+        wanted_low_latency: bool,
+    ) -> Result<(SinkSlot, Option<Result<u32, String>>)> {
         let failed = Arc::new(AtomicBool::new(false));
-
         // Old audio belongs to the old sink.
         for q in &self.queues {
             lock(q).clear();
         }
 
-        // Keep-alive + test tick, played into the sink itself.
-        let ka_ctl = self.ctl.clone();
-        let mut ka_frame: u64 = 0;
-        let keepalive = device.build_output_stream(
-            &ka_cfg,
-            move |out: &mut [f32], _| {
-                let tick = ka_ctl.tick.load(Relaxed);
-                for frame in out.chunks_mut(ka_ch) {
-                    let s = if tick { engine::tick_sample(ka_frame, ka_rate) } else { 0.0 };
-                    frame.fill(s);
-                    ka_frame += 1;
-                }
-            },
-            on_error(failed.clone(), None, self.ctl.clone(), self.tx.clone()),
-            None,
-        )?;
-        keepalive.play()?;
+        // Start keepalive first so on Windows IAudioClient3 lowers the sink
+        // endpoint's shared engine period before loopback capture attaches.
+        #[cfg(windows)]
+        let (keepalive, ka_err) = if wanted_low_latency {
+            let ka_ctl = self.ctl.clone();
+            let err_ctl = self.ctl.clone();
+            let err_failed = failed.clone();
+            let tx = self.tx.clone();
+            match crate::wasapi_out::GameStream::start(
+                name,
+                move |rate, channels| make_keepalive_fill(ka_ctl, rate, channels),
+                move || stream_failed(&err_failed, None, &err_ctl, &tx),
+            ) {
+                Ok(s) => (Some(KeepaliveStream::Game(s)), None),
+                Err(e) => (None, Some(e)),
+            }
+        } else {
+            (None, None)
+        };
+        #[cfg(not(windows))]
+        let (keepalive, ka_err): (Option<KeepaliveStream>, Option<String>) = (None, None);
 
-        // Capture of the sink (loopback on Windows, BlackHole input on macOS).
-        // Only outputs that are playing get fed, so a missing B does not hoard audio.
-        let cap_queues = self.queues.clone();
-        let cap_ctl = self.ctl.clone();
-        let max_len = src_rate as usize * 2;
-        let capture = cap_dev.build_input_stream(
-            &cap_cfg,
-            move |data: &[f32], _| {
-                // Source level for the UI meter: before volume, delay and gain.
-                cap_ctl.note_source_peak(data);
-                for (idx, q) in cap_queues.iter().enumerate() {
-                    if !cap_ctl.is_active(idx) {
-                        continue;
-                    }
-                    let mut q = lock(q);
-                    for frame in data.chunks_exact(cap_ch) {
-                        let l = frame[0];
-                        let r = if cap_ch > 1 { frame[1] } else { l };
-                        q.push_back([l, r]);
-                    }
-                    let excess = q.len().saturating_sub(max_len);
-                    q.drain(..excess);
-                }
-            },
-            on_error(failed.clone(), None, self.ctl.clone(), self.tx.clone()),
-            None,
-        )?;
-        capture.play()?;
+        let keepalive = match keepalive {
+            Some(k) => k,
+            None => {
+                let ka_cfg = output_config(device, name)?;
+                let mut fill = make_keepalive_fill(self.ctl.clone(), ka_cfg.sample_rate.0, ka_cfg.channels as usize);
+                let stream = device.build_output_stream(
+                    &ka_cfg,
+                    move |out: &mut [f32], _| fill(out),
+                    on_error(failed.clone(), None, self.ctl.clone(), self.tx.clone()),
+                    None,
+                )?;
+                stream.play()?;
+                KeepaliveStream::Cpal(stream)
+            }
+        };
 
-        Ok(SinkSlot { name: name.into(), src_rate, failed, _keepalive: keepalive, _capture: capture })
+        // Capture of the sink (event-driven loopback on Windows when low latency
+        // is wanted, else cpal loopback / BlackHole input on macOS).
+        #[cfg(windows)]
+        let (capture, capture_rate, capture_period_us, cap_err) = if wanted_low_latency {
+            let cap_queues = self.queues.clone();
+            let cap_ctl = self.ctl.clone();
+            let err_ctl = self.ctl.clone();
+            let err_failed = failed.clone();
+            let tx = self.tx.clone();
+            match crate::wasapi_out::LoopbackStream::start(
+                name,
+                move |rate, channels| make_capture_sink(cap_queues, cap_ctl, rate, channels),
+                move || stream_failed(&err_failed, None, &err_ctl, &tx),
+            ) {
+                Ok(s) => {
+                    let rate = s.rate();
+                    let period = s.period_us();
+                    (Some(CaptureStream::Loopback(s)), Some(rate), Some(period), None)
+                }
+                Err(e) => (None, None, None, Some(e)),
+            }
+        } else {
+            (None, None, None, None)
+        };
+        #[cfg(not(windows))]
+        let (capture, capture_rate, capture_period_us, cap_err): (Option<CaptureStream>, Option<u32>, Option<u32>, Option<String>) =
+            (None, None, None, None);
+
+        let (capture, src_rate) = match (capture, capture_rate) {
+            (Some(c), Some(r)) => (c, r),
+            _ => {
+                let ka_cfg = output_config(device, name)?;
+                let (cap_dev, cap_cfg) = capture_source(device, &ka_cfg, &self.src)?;
+                let src_rate = cap_cfg.sample_rate.0;
+                let mut on_data = make_capture_sink(self.queues.clone(), self.ctl.clone(), src_rate, cap_cfg.channels as usize);
+                let stream = cap_dev.build_input_stream(
+                    &cap_cfg,
+                    move |data: &[f32], _| on_data(data),
+                    on_error(failed.clone(), None, self.ctl.clone(), self.tx.clone()),
+                    None,
+                )?;
+                stream.play()?;
+                (CaptureStream::Cpal(stream), src_rate)
+            }
+        };
+
+        let game_stream = if !wanted_low_latency {
+            None
+        } else if let Some(e) = ka_err.or(cap_err) {
+            Some(Err(e))
+        } else {
+            Some(Ok(capture_period_us.unwrap_or(0)))
+        };
+
+        Ok((
+            SinkSlot {
+                name: name.into(),
+                src_rate,
+                failed,
+                wanted_low_latency,
+                capture_period_us,
+                _keepalive: keepalive,
+                _capture: capture,
+            },
+            game_stream,
+        ))
     }
 
     /// Windows: starts following the sink endpoint's mute (see `poll_volume`).
@@ -885,6 +975,39 @@ impl Worker {
         }
         self.status.default_device_managed = false;
         *lock(&self.shared) = self.status.clone();
+    }
+}
+
+fn make_keepalive_fill(ctl: Arc<Ctl>, rate: u32, channels: usize) -> impl FnMut(&mut [f32]) {
+    let mut frame_idx: u64 = 0;
+    move |out: &mut [f32]| {
+        let tick = ctl.tick.load(Relaxed);
+        for frame in out.chunks_mut(channels) {
+            let s = if tick { engine::tick_sample(frame_idx, rate) } else { 0.0 };
+            frame.fill(s);
+            frame_idx += 1;
+        }
+    }
+}
+
+fn make_capture_sink(queues: [Queue; 2], ctl: Arc<Ctl>, src_rate: u32, channels: usize) -> impl FnMut(&[f32]) {
+    let max_len = src_rate as usize * 2;
+    move |data: &[f32]| {
+        // Source level for the UI meter: before volume, delay and gain.
+        ctl.note_source_peak(data);
+        for (idx, q) in queues.iter().enumerate() {
+            if !ctl.is_active(idx) {
+                continue;
+            }
+            let mut q = lock(q);
+            for frame in data.chunks_exact(channels) {
+                let l = frame[0];
+                let r = if channels > 1 { frame[1] } else { l };
+                q.push_back([l, r]);
+            }
+            let excess = q.len().saturating_sub(max_len);
+            q.drain(..excess);
+        }
     }
 }
 
