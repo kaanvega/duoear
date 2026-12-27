@@ -14,11 +14,12 @@
 //! timer while the window is shown. While the window is hidden the loop just
 //! waits: whatever matters then (tray, hotkeys, second launch) arrives as a wake.
 
+use crate::autostart;
 use crate::hotkeys::{self, Hotkeys};
 use crate::icon;
 use crate::instance::Guard;
 use crate::log;
-use crate::model::{self, Command, PickerDevice};
+use crate::model::{self, Command, PickerDevice, Role};
 use crate::state::{Shared, WindowCmd};
 use crate::tray::{Tray, TrayView};
 use crate::Args;
@@ -242,6 +243,10 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::Power(on) => shared.set_enabled(on),
         Command::Tick(on) => shared.set_tick(on),
         Command::Lock(on) => shared.set_locked(on),
+        Command::Autostart(on) => shared.set_autostart(on),
+        Command::ManageDefault(on) => shared.set_manage_default(on),
+        Command::LeLowLatency(on) => shared.set_le_low_latency(on),
+        Command::Source(name) => shared.choose_device(Role::Sink, name),
         Command::WinDrag => {
             let _ = window.drag_window();
         }
@@ -474,7 +479,9 @@ impl App {
 
         // State push: only when it differs from what the page already has.
         if self.ui_ready {
-            let text = model::state_json(&settings, busy, tick, status.as_ref(), devices.as_deref()).to_string();
+            let mut state = model::state_json(&settings, busy, tick, status.as_ref(), devices.as_deref());
+            state["settings"] = model::settings_json(&settings, autostart::SUPPORTED.then_some(autostart), devices.as_deref());
+            let text = state.to_string();
             if self.force_push || self.last_state.as_deref() != Some(text.as_str()) {
                 self.eval(&format!("window.duoear&&window.duoear.state({text})"));
                 self.last_state = Some(text);

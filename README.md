@@ -38,7 +38,7 @@ There is no installer yet. [Build it](docs/details.md#building) with `cargo buil
 3. Turn the dial until you hear a single tick. With the hearing aid we tried, classic Bluetooth needed between 160 and 215 ms.
 4. Press the lock key so nothing changes it by accident.
 
-After that DuoEar stays in the tray. Right-click the icon for profiles, devices, starting with Windows, and quitting.
+After that DuoEar stays in the tray. The gear next to the power switch holds the settings, such as starting with Windows. Right-click the tray icon to switch profiles or quit.
 
 ### Shortcuts
 

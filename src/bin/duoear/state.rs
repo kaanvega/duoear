@@ -436,6 +436,12 @@ impl Shared {
             (c.settings.src.clone(), c.settings.a.clone(), c.settings.b.clone())
         };
         let idx = match role {
+            // Recording an ear's own output would feed it back into itself.
+            Role::Sink if model::same_device(&name, &a) || model::same_device(&name, &b) => {
+                log::event(&format!("devices: {name:?} as the source refused: an ear uses it"));
+                self.repaint();
+                return;
+            }
             Role::Sink => {
                 log::event(&format!("devices: sink={name:?} right={a:?} left={b:?}"));
                 self.set_devices(name, a, b);

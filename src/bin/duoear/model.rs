@@ -85,6 +85,13 @@ pub enum Command {
     Power(bool),
     Tick(bool),
     Lock(bool),
+    /// The settings screen: start with Windows, manage the Windows default
+    /// output, low latency for LE Audio.
+    Autostart(bool),
+    ManageDefault(bool),
+    LeLowLatency(bool),
+    /// The settings screen: the full name of the output Windows plays into.
+    Source(String),
     WinDrag,
     WinClose,
 }
@@ -112,6 +119,11 @@ pub fn parse_command(msg: &str) -> Option<Command> {
     if let Some(json) = msg.strip_prefix("profile:save:") {
         return Some(Command::ProfileSave(parse_profile_save(json)));
     }
+    // A device name may hold ':' as well.
+    if let Some(name) = msg.strip_prefix("source:") {
+        let name = name.trim();
+        return (!name.is_empty() && !name.contains(['\r', '\n'])).then(|| Command::Source(name.to_string()));
+    }
     let parts: Vec<&str> = msg.split(':').collect();
     match parts.as_slice() {
         ["ready"] => Some(Command::Ready),
@@ -124,6 +136,9 @@ pub fn parse_command(msg: &str) -> Option<Command> {
         ["power", v] => Some(Command::Power(parse_flag(v)?)),
         ["tick", v] => Some(Command::Tick(parse_flag(v)?)),
         ["lock", v] => Some(Command::Lock(parse_flag(v)?)),
+        ["set", "autostart", v] => Some(Command::Autostart(parse_flag(v)?)),
+        ["set", "output", v] => Some(Command::ManageDefault(parse_flag(v)?)),
+        ["set", "lowlat", v] => Some(Command::LeLowLatency(parse_flag(v)?)),
         ["win", "drag"] => Some(Command::WinDrag),
         ["win", "close"] => Some(Command::WinClose),
         _ => None,
@@ -323,6 +338,26 @@ pub fn state_json(settings: &Settings, busy: bool, tick: bool, status: Option<&S
     })
 }
 
+/// The `settings` part of the state: what the settings screen shows. A switch
+/// is `null` where the platform has no such thing. `sources` are the outputs
+/// Windows could play into: all but the two in the ears, which would feed back.
+pub fn settings_json(settings: &Settings, autostart: Option<bool>, devices: Option<&[String]>) -> Value {
+    let sources: Vec<Value> = devices
+        .unwrap_or_default()
+        .iter()
+        .filter(|d| !same_device(d, &settings.a) && !same_device(d, &settings.b))
+        .map(|d| json!({ "name": d, "label": short_label(d), "on": duoear::session::name_matches(d, &settings.src) }))
+        .collect();
+    json!({
+        "autostart": autostart,
+        "output": duoear::default_device::SUPPORTED.then_some(settings.manage_default_device),
+        "lowlat": cfg!(windows).then_some(settings.le_low_latency),
+        "source": short_label(&settings.src),
+        "sources": sources,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
 // ---- profiles ---------------------------------------------------------------
 
 /// One profile of a `profile:save` message, already checked.
@@ -357,7 +392,7 @@ fn text_field(v: Option<&Value>) -> Option<String> {
 
 /// Whether two ear device texts select the same device (either one selects
 /// the other's device, as the session would match them). Empty is no device.
-fn same_device(a: &str, b: &str) -> bool {
+pub fn same_device(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (duoear::session::name_matches(a, b) || duoear::session::name_matches(b, a))
 }
 
@@ -771,6 +806,32 @@ mod tests {
         let classic = &list(&[(name.clone(), Transport::Classic)])[0];
         assert_eq!((classic.bt, classic.le), (Some(false), false));
         assert_eq!(list(&[])[0].bt, Some(false));
+    }
+
+    #[test]
+    fn settings_screen_commands_parse() {
+        assert_eq!(parse_command("set:autostart:1"), Some(Command::Autostart(true)));
+        assert_eq!(parse_command("set:output:0"), Some(Command::ManageDefault(false)));
+        assert_eq!(parse_command("set:lowlat:1"), Some(Command::LeLowLatency(true)));
+        assert_eq!(parse_command("source:Hoparlör (A: B)"), Some(Command::Source("Hoparlör (A: B)".into())));
+        for bad in ["set", "set:autostart", "set:autostart:2", "set:other:1", "source", "source:", "source:  ", "source:a\nb"] {
+            assert_eq!(parse_command(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_settings_screen_offers_every_output_but_the_ears() {
+        let devices: Vec<String> =
+            ["Kulaklık (EarPods)", "Kulaklıklar (Aid)", "Realtek Digital Output (Realtek(R) Audio)", "Hoparlör (USB)"].map(String::from).into();
+        let s = Settings { a: "EarPods".into(), b: "Aid".into(), src: "Realtek Digital Output".into(), ..Settings::default() };
+        let v = settings_json(&s, Some(true), Some(&devices));
+        let list: Vec<_> = v["sources"].as_array().unwrap().iter().map(|d| (d["label"].as_str().unwrap(), d["on"].as_bool().unwrap())).collect();
+        assert_eq!(list, [("Realtek Digital Output", true), ("USB", false)]);
+        assert_eq!((&v["autostart"], &v["source"]), (&json!(true), &json!("Realtek Digital Output")));
+        // No ear chosen hides nothing, no list yet is an empty list, no autostart on this platform is null.
+        let v = settings_json(&Settings { a: String::new(), b: String::new(), ..s }, None, Some(&devices));
+        assert_eq!((v["sources"].as_array().unwrap().len(), &v["autostart"]), (4, &Value::Null));
+        assert_eq!(settings_json(&Settings::default(), None, None)["sources"], json!([]));
     }
 
     #[test]

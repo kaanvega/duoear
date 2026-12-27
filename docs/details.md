@@ -28,7 +28,7 @@ Windows uses either classic Bluetooth or LE Audio for a device, never both at on
 
 Each profile remembers one delay per link type. Until you calibrate LE Audio, the classic value is used. It will most likely be too long, so the display asks you to set the delay again.
 
-**Status:** LE Audio support is covered by unit tests only. It has not been tried with an LE Audio device yet. Microsoft documents that game audio gets a low latency link and media playback gets a high reliability one. That a game stream from DuoEar triggers the first is our reading of that document, not something we measured. If it causes dropouts, turn it off in the tray menu under **Ayarlar**.
+**Status:** LE Audio support is covered by unit tests only. It has not been tried with an LE Audio device yet. Microsoft documents that game audio gets a low latency link and media playback gets a high reliability one. That a game stream from DuoEar triggers the first is our reading of that document, not something we measured. If it causes dropouts, turn it off in the settings (the gear next to the power switch).
 
 ### What your PC needs for LE Audio
 
@@ -54,7 +54,7 @@ While DuoEar is on, it makes the sink the default output for the Console and Mul
 - Windows has no public API for this. DuoEar uses the undocumented `IPolicyConfig` interface. If a Windows update breaks it, an error appears and audio keeps working once you choose the sink by hand.
 - The volume and mute keys act on the sink, and both ears follow.
 
-You can turn this off in the tray menu under **Ayarlar**.
+You can turn this off, or choose another sink, in the settings (the gear next to the power switch).
 
 ## Program options
 

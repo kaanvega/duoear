@@ -37,7 +37,7 @@ Henüz kurulum paketi yok. `cargo build --release` ile [derle](docs/details.md#b
 3. Tek tık duyana kadar kadranı çevir. Denediğimiz işitme cihazında klasik Bluetooth için değer 160 ile 215 ms arasında çıktı.
 4. Yanlışlıkla değişmesin diye kilit tuşuna bas.
 
-Bundan sonra DuoEar tepside durur. Profiller, cihazlar, Windows ile başlatma ve çıkış için simgeye sağ tıkla.
+Bundan sonra DuoEar tepside durur. Windows ile başlatma gibi ayarlar güç anahtarının yanındaki dişlide. Profil değiştirmek ya da çıkmak için tepsi simgesine sağ tıkla.
 
 ### Kısayollar
 
