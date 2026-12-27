@@ -586,7 +586,7 @@ const Head3D = (() => {
     float foot = smoothstep(.0, .2, (gl_FragCoord.y - org.y) / boxH);
     o = vec4(rgb, max(line, cov.x + cov.y + cov.z)) * dim * foot;
   }`;
-  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  const hexed = {}, hex = (h) => hexed[h] || (hexed[h] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255));
 
   function create(canvas) {
     const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: 'low-power', failIfMajorPerformanceCaveat: true });
@@ -620,7 +620,9 @@ const Head3D = (() => {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex[2], 0); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     }
     const PERSP = 0.13, SPANY = 2.12, eye = { L: place([0.02, -0.02, 0.1]), R: place([0.02, -0.02, 0.1]) }; eye.R[0] *= -1;
+    let cssW = 0, cssH = 0;                                                       // asking the canvas for its size forces layout: ask once per place
     const me = {
+      resize() { cssW = 0; },
       view: { x: 166, y: 110, h: 200, yaw: 0, pitch: 0.06 },
       // left / right: null, 'aid' or 'bud'; okL / okR: 1 = connected, 0 = not; onL / onR: how much of its colour an ear shows;
       // env: 32 levels, newest first; gainL / gainR: loudness of the rings; pingL / pingR: distance of the "chosen" ring, 0 = none
@@ -629,7 +631,8 @@ const Head3D = (() => {
       project(p) { const r = me.rot(), v = me.view, q = [p[0], p[1] + 0.03, p[2] + 0.02], e = [0, 1, 2].map((i) => r[i * 3] * q[0] + r[i * 3 + 1] * q[1] + r[i * 3 + 2] * q[2]), w = 1 - e[2] * PERSP, k = v.h / SPANY; return { x: v.x + e[0] * k / w, y: v.y - e[1] * k / w, z: e[2] }; },
       ear(k) { const p = me.project(eye[k]), side = k === 'L' ? 1 : -1, r = me.rot(); return { x: p.x, y: p.y, front: clamp((r[6] * side) * 2.4 + 0.75, 0, 1) }; },
       draw() {
-        const dpr = me.dpr || min(2, window.devicePixelRatio || 1), W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
+        if (!cssW) { cssW = canvas.clientWidth; cssH = canvas.clientHeight; }
+        const dpr = me.dpr || min(2, window.devicePixelRatio || 1), W = Math.round(cssW * dpr), H = Math.round(cssH * dpr);
         if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
         const v = me.view, L = me.look; if (L.dim <= 0.003 || v.h < 8) return;
@@ -1402,8 +1405,10 @@ function drawHead(now) {
 function leads(h, t) {
   for (const k of ['L', 'R']) {
     const e = h.ear(k), p = $('ln' + k), s = k === 'L' ? 1 : -1, x0 = k === 'L' ? 27 : 305, y0 = leadY[k], x1 = e.x - s * 17, y1 = Math.max(e.y - 48 + 4, y0 + 8), r = Math.min(8, y1 - y0, Math.max(0, (x1 - x0) * s));
-    p.setAttribute('d', `M${x0} ${y0}V${(y1 - r).toFixed(1)}q0 ${r} ${s * r} ${r}H${x1.toFixed(1)}`);
-    p.style.opacity = su.introHold || !su.open ? 0 : clamp(e.front * t, 0, 1) * (su.ear && su.ear !== k ? 0.25 : 0.9) * ((x1 - x0) * s > 14 ? 1 : 0);
+    const d = `M${x0} ${y0}V${(y1 - r).toFixed(1)}q0 ${r} ${s * r} ${r}H${x1.toFixed(1)}`;
+    const o = String(su.introHold || !su.open ? 0 : clamp(e.front * t, 0, 1) * (su.ear && su.ear !== k ? 0.25 : 0.9) * ((x1 - x0) * s > 14 ? 1 : 0));
+    if (p.d0 !== d) p.setAttribute('d', (p.d0 = d));
+    if (p.o0 !== o) p.style.opacity = p.o0 = o;
   }
 }
 $('hd').addEventListener('pointerdown', (e) => { if (e.button !== 0 || e.target.closest('.tag')) return; wake(); head.grab = true; head.moved = 0; head.px = e.clientX; head.py = e.clientY; head.vy = 0; $('hd').setPointerCapture(e.pointerId); $('hd').classList.add('grab'); });
@@ -1424,8 +1429,8 @@ const rg = $('ring').getContext('2d'); rg.scale(2, 2);
 const RC = 176, RL = 111, N = 96, LED = [];
 for (let i = 0; i < N; i++) { const deg = i * 360 / N - 180, a = (deg - 90) * Math.PI / 180; LED.push({ deg, x: RC + Math.cos(a) * RL, y: RC + Math.sin(a) * RL }); }
 const FONT = "Bahnschrift,'DIN Alternate','Avenir Next','Segoe UI',system-ui,sans-serif";
-function printScale(m) {
-  rg.lineWidth = 1.2; rg.lineCap = 'butt'; rg.font = `500 13px ${FONT}`; rg.textAlign = 'center'; rg.textBaseline = 'middle';
+function printScale(rg, m) {
+  rg.clearRect(0, 0, 352, 352); rg.lineWidth = 1.2; rg.lineCap = 'butt'; rg.font = `500 13px ${FONT}`; rg.textAlign = 'center'; rg.textBaseline = 'middle';
   const pt = (deg, r) => { const a = (deg - 90) * Math.PI / 180; return [RC + Math.cos(a) * r, RC + Math.sin(a) * r]; };
   const tick = (deg, major) => { rg.strokeStyle = major ? '#73737d' : '#3e3e45'; rg.beginPath(); rg.moveTo(...pt(deg, 127)); rg.lineTo(...pt(deg, major ? 132 : 130)); rg.stroke(); };
   const lab = (deg, s, on) => { rg.fillStyle = on ? '#f1f1f4' : '#8b8b94'; rg.fillText(s, ...pt(deg, 142 + 8 * Math.abs(Math.sin(deg * Math.PI / 180)))); };
@@ -1435,7 +1440,26 @@ function printScale(m) {
   else { for (let v = 0; v <= 200; v += 10) tick(-135 + v * 1.35, v % 50 === 0); for (let v = 0; v <= 200; v += 50) lab(-135 + v * 1.35, String(v)); }
 }
 const cols = new Array(N), als = new Float32Array(N), BOOT = 0.75, LAP = ['gec', 'sol', 'sag', 'mod'];
-let ringKey = '';
+let ringKey = '', scaleKey = '', markLv = '';
+// What would be costly to draw every time is drawn once into a bitmap: the glow of a lit LED for each colour and strength, the light it
+// spills onto the groove for each colour, and the printed scale.
+const glows = {}, spills = {}, scaleCv = document.createElement('canvas'), mark = rot.querySelector('.mark');
+scaleCv.width = scaleCv.height = 704;
+const sg = scaleCv.getContext('2d'); sg.scale(2, 2);
+// The canvas shadow of a lit LED without the LED itself, at full strength. Shadow sizes are in bitmap px (two per unit).
+function glow(c, step) {
+  const id = c + ':' + step; if (glows[id]) return glows[id];
+  const blur = 3 + 11 * step / 64, half = Math.ceil(5.2 + blur * 1.5) + 2, cv = new OffscreenCanvas(half * 2, half * 2), g = cv.getContext('2d');
+  g.fillStyle = g.shadowColor = `rgb(${c})`; g.shadowBlur = blur; g.shadowOffsetX = 4096;
+  g.beginPath(); g.arc(half - 4096, half, 5.2, 0, TAU); g.fill();
+  return (glows[id] = cv.transferToImageBitmap());
+}
+function spill(c) {
+  if (spills[c]) return spills[c];
+  const cv = new OffscreenCanvas(60, 60), g = cv.getContext('2d'), r = g.createRadialGradient(30, 30, 0, 30, 30, 30);
+  r.addColorStop(0, `rgba(${c},1)`); r.addColorStop(1, `rgba(${c},0)`); g.fillStyle = r; g.fillRect(0, 0, 60, 60);
+  return (spills[c] = cv.transferToImageBitmap());
+}
 // Returns true while it needs further frames.
 function drawRing(now) {
   const m = ui.mode, fade = clamp((now - ui.modeAt) / 260, 0, 1), d = ui.d, ad = Math.abs(d), s = d < 0 ? -1 : 1;
@@ -1448,7 +1472,9 @@ function drawRing(now) {
   const k = [m, d, ui.vl, ui.vr, ui.stereo, ui.power, ui.locked, live, fade, bf, lvNow.toFixed(2), sweep < 1 ? sweep : 1, amber ? blink.toFixed(2) : 0].join();
   if (k === ringKey && bs > 1.2) return more; ringKey = k;                      // nothing changed: keep the picture
   rg.clearRect(0, 0, 352, 352);
-  rg.globalAlpha = (ui.power ? 1 : 0.55) * (0.3 + 0.7 * fade); printScale(m); rg.globalAlpha = 1;
+  const sk = m + (m === 'gec' ? ui.d < 0 : m === 'mod' ? ui.stereo : '');
+  if (sk !== scaleKey) { scaleKey = sk; printScale(sg, m); }
+  rg.globalAlpha = (ui.power ? 1 : 0.55) * (0.3 + 0.7 * fade); rg.drawImage(scaleCv, 0, 0, 352, 352); rg.globalAlpha = 1;
   for (let i = 0; i < N; i++) {
     const deg = LED[i].deg; let c = null, a = 0;
     if (!ui.power) { cols[i] = null; als[i] = 0; continue; }
@@ -1486,19 +1512,23 @@ function drawRing(now) {
   // Light spilling onto the groove floor.
   rg.save(); rg.beginPath(); rg.arc(RC, RC, 123.5, 0, TAU); rg.arc(RC, RC, 97, 0, TAU); rg.clip('evenodd'); rg.globalCompositeOperation = 'lighter';
   for (let i = 0; i < N; i++) if (cols[i] && als[i] > 0.2) {
-    const L = LED[i], g = rg.createRadialGradient(L.x, L.y, 0, L.x, L.y, 15);
-    g.addColorStop(0, `rgba(${cols[i]},${als[i] * 0.17})`); g.addColorStop(1, `rgba(${cols[i]},0)`);
-    rg.fillStyle = g; rg.fillRect(L.x - 15, L.y - 15, 30, 30);
+    const L = LED[i]; rg.globalAlpha = als[i] * 0.17; rg.drawImage(spill(cols[i]), L.x - 15, L.y - 15, 30, 30);
   }
   rg.restore();
+  rg.beginPath();                                                               // the unlit ones in one go
+  for (let i = 0; i < N; i++) if (!cols[i]) { const L = LED[i]; rg.moveTo(L.x + 1.9, L.y); rg.arc(L.x, L.y, 1.9, 0, TAU); }
+  rg.fillStyle = 'rgba(255,255,255,.055)'; rg.fill();
   for (let i = 0; i < N; i++) {
     const L = LED[i], c = cols[i], a = Math.min(1, als[i]);
-    rg.beginPath(); rg.arc(L.x, L.y, c ? 2.6 : 1.9, 0, TAU);
-    if (c) { rg.fillStyle = `rgba(${c},${a})`; rg.shadowColor = `rgb(${c})`; rg.shadowBlur = 3 + 11 * a; } else { rg.fillStyle = 'rgba(255,255,255,.055)'; rg.shadowBlur = 0; }
-    rg.fill(); rg.shadowBlur = 0;
-    if (c && a > 0.72) { rg.beginPath(); rg.arc(L.x, L.y, 1, 0, TAU); rg.fillStyle = `rgba(255,255,255,${(a - 0.72) * 2.6})`; rg.fill(); }
+    if (!c || !(a > 0)) continue;
+    const g = glow(c, Math.round(a * 64)), h = g.width / 4;                     // half its size in units
+    rg.globalAlpha = a; rg.drawImage(g, L.x - h, L.y - h, h * 2, h * 2);
+    rg.fillStyle = `rgb(${c})`; rg.beginPath(); rg.arc(L.x, L.y, 2.6, 0, TAU); rg.fill();
+    if (a > 0.72) { rg.globalAlpha = Math.min(1, (a - 0.72) * 2.6); rg.fillStyle = '#fff'; rg.beginPath(); rg.arc(L.x, L.y, 1, 0, TAU); rg.fill(); }
   }
-  app.style.setProperty('--lv', lvNow.toFixed(2));                              // the marker on the dial breathes with whatever the selected ear is playing
+  rg.globalAlpha = 1;
+  const lvText = lvNow.toFixed(2);                                              // the marker on the dial breathes with whatever the selected ear is playing
+  if (lvText !== markLv) { markLv = lvText; mark.style.setProperty('--lv', lvText); }   // on the marker itself: nothing else needs restyling
   return more;
 }
 
@@ -1519,21 +1549,48 @@ for (const [ch, w, p] of [
   ['9', 10, 'M10 5.2A5 5.2 0 1 0 0 5.2A5 5.2 0 1 0 10 5.2C10 11.5 6.5 16 1.2 15'],
   ['-', 7, 'M0.5 8.6L6.5 8.6'],
 ]) GL[ch] = { w, p: new Path2D(p) };
-function num(str, x, top, h, col, lw, glow = 0) {
+function num(og, str, x, top, h, col, lw, glow = 0) {
   const sc = h / 16; let cx = x;
   og.save(); og.strokeStyle = col; og.lineCap = 'round'; og.lineJoin = 'round'; og.shadowColor = col; og.shadowBlur = glow;
   for (const ch of str) { const gl = GL[ch]; if (!gl) continue; og.save(); og.translate(cx, top); og.scale(sc, sc); og.lineWidth = lw / sc; og.stroke(gl.p); og.restore(); cx += (gl.w + GAP) * sc; }
   og.restore(); return cx - GAP * sc;
 }
-function text(s, x, y, px, col, align = 'left', w = 400) { og.font = `${w} ${px}px ${FONT}`; og.textAlign = align; og.fillStyle = col; og.fillText(s, x, y); return og.measureText(s).width; }
+function text(s, x, y, px, col, align = 'left', w = 400) { og.font = `${w} ${px}px ${FONT}`; og.textAlign = align; og.fillStyle = col; og.fillText(s, x, y); }
+// The big number glows, so it is kept as a bitmap until it looks different.
+const numCv = document.createElement('canvas'), ng = numCv.getContext('2d'); numCv.width = 664; numCv.height = 200;
+let numKey = '';
+function bigNum(v, col, alpha) {
+  const long = v.length > 3, key = v + col + alpha;
+  if (key !== numKey) {
+    numKey = key; ng.setTransform(1, 0, 0, 1, 0, 0); ng.clearRect(0, 0, 664, 200); ng.setTransform(2, 0, 0, 2, 0, -48); ng.globalAlpha = alpha;
+    num(ng, v, 17, long ? 47 : 42, long ? 44 : 52, col, 2.5, 8);
+  }
+  og.globalAlpha = 1; og.drawImage(numCv, 0, 24, 332, 100);
+}
+// Text measuring, once for each string: the width of a title and a line cut to fit beside the head.
+const titleW = new Map(), cut = new Map();
+function widthOfTitle(s) {
+  let w = titleW.get(s); if (w == null) { og.font = `600 14px ${FONT}`; titleW.set(s, (w = og.measureText(s).width)); }
+  return w;
+}
+function fit(s) {
+  let r = cut.get(s); if (r != null) return r;
+  og.font = `400 14px ${FONT}`; let u = s; while (u.length > 2 && og.measureText(u + (u === s ? '' : '…')).width > 142) u = u.slice(0, -1);
+  if (cut.size > 200) cut.clear();                                              // device names come and go
+  cut.set(s, (r = u === s ? s : u.trimEnd() + '…')); return r;
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { titleW.clear(); cut.clear(); scaleKey = ringKey = numKey = ''; wake(); });
 // Level history as thin bars, newest on the right. Both ears show the same history; the time scale is SPAN ms across the trace.
 function trace(x0, x1, y, h, col, gain, A) {
   og.strokeStyle = col; og.lineWidth = 1.6; og.lineCap = 'round';
   const n = Math.floor((x1 - x0) / 4) + 1;
+  const dots = new Path2D();                                                    // the silent bars all look alike: one stroke
   for (let i = 0; i < n; i++) {
-    const v = Math.min(1, env((1 - i / (n - 1)) * SPAN) * gain), x = x0 + i * 4;
+    const v = gain ? Math.min(1, env((1 - i / (n - 1)) * SPAN) * gain) : 0, x = x0 + i * 4;
+    if (!v) { dots.moveTo(x, y - 0.3); dots.lineTo(x, y + 0.3); continue; }
     og.globalAlpha = A * (0.34 + 0.66 * v); og.beginPath(); og.moveTo(x, y - 0.3 - v * h); og.lineTo(x, y + 0.3 + v * h); og.stroke();
   }
+  og.globalAlpha = A * 0.34; og.stroke(dots);
   og.globalAlpha = A;
 }
 function padlock(x, y, col) {
@@ -1573,17 +1630,18 @@ function drawOled(now) {
   const lock = m === 'gec' && ui.locked, c = lock ? COL.mod : COL[m];
   og.globalAlpha = A; og.save(); og.translate((1 - k) * (1 - k) * -10, 0);
   // title, number, words
-  const tw = text({ gec: T('Gecikme', 'Delay'), sol: earOf('L'), sag: earOf('R'), mod: T('Kanal', 'Channel') }[m], 16, 28, 14, c, 'left', 600);
+  const title = m === 'gec' ? T('Gecikme', 'Delay') : m === 'mod' ? T('Kanal', 'Channel') : earOf(m === 'sol' ? 'L' : 'R'), tw = widthOfTitle(title);
+  text(title, 16, 28, 14, c, 'left', 600);
   if (m !== 'mod') text(m === 'gec' ? 'ms' : '%', 16 + tw + 6, 28, 14, 'rgba(236,236,240,.45)');
   if (lock) padlock(16 + tw + 34, 15, COL.mod);
   if (m === 'mod') { text(ui.stereo ? 'Stereo' : 'Mono', 14, 84, 42, '#f1f1f4', 'left', 300); }
-  else { const v = String(m === 'gec' ? d : m === 'sol' ? ui.vl : ui.vr), long = v.length > 3; og.globalAlpha = A * (m === 'gec' && !live ? 0.35 : 1); num(v, 17, long ? 47 : 42, long ? 44 : 52, c, 2.5, 8); og.globalAlpha = A; }
+  else { bigNum(String(m === 'gec' ? d : m === 'sol' ? ui.vl : ui.vr), c, A * (m === 'gec' && !live ? 0.35 : 1)); og.globalAlpha = A; }
   let lines, tone;
   if (m === 'gec') [lines, tone] = message(now);
   else if (m === 'mod') [lines, tone] = [ui.stereo ? T(['Sol sola, sağ sağa'], ['Left to left,', 'right to right']) : T(['Tüm ses iki kulağa'], ['All sound', 'to both ears']), 0];
   else { const e = m === 'sol' ? ui.left : ui.right, off = isAbs(e); lines = [e.label || T('Cihaz yok', 'No device')]; tone = 0; if (off) { lines.push(word(e.state)); tone = 1; } else if (e.le) lines.push('LE Audio'); }
   if (tone === 1) og.globalAlpha = A * (0.7 + 0.3 * Math.sin(now / 260));
-  lines.forEach((s, i) => { og.font = `400 14px ${FONT}`; let u = s; while (u.length > 2 && og.measureText(u + (u === s ? '' : '…')).width > 142) u = u.slice(0, -1); text(u === s ? s : u.trimEnd() + '…', 16, 118 + i * 17, 14, tone === 1 ? AMBER : tone === 2 ? '#f1f1f4' : SOFT); });
+  lines.forEach((s, i) => text(fit(s), 16, 118 + i * 17, 14, tone === 1 ? AMBER : tone === 2 ? '#f1f1f4' : SOFT));
   og.restore(); og.globalAlpha = A;
   // both ears on one time line; the bracket between them is the delay
   const quiet = ui.tick && m === 'gec', yL = 168, yR = 188;
@@ -1662,7 +1720,7 @@ function note(n, x, y) {
   $('cardT').textContent = title; $('cardS').textContent = sub;
   if (n.kind === 'back') head.ping[n.ear] = performance.now() + 260;
   if (n.kind === 'power' && n.on) head.ping.L = head.ping.R = performance.now() + 260;
-  if (fresh) { $('cardH').appendChild($('head')); head.key = ''; if (card.ear) { head.yaw = 0; head.vy = 0; } fly(el, x, y, false, 560); }
+  if (fresh) { $('cardH').appendChild($('head')); head.key = ''; if (card.ear) { head.yaw = 0; head.vy = 0; } if (head.gl && head.gl.resize) head.gl.resize(); fly(el, x, y, false, 560); }
   else if (n.kind !== 'delay') { const t = $('cardB'); t.getAnimations().forEach((a) => a.cancel()); t.animate([{ opacity: 0, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2, .8, .3, 1)' }); }
   wake();
   stay(n.kind === 'delay' ? 1500 : n.kind === 'lost' ? 4500 : 2600);
@@ -1672,7 +1730,7 @@ function dropNote() { clearTimeout(card.timer); if (card.on) fly($('card'), card
 function endNote() {
   if (!card.on) return;
   clearTimeout(card.timer); card.on = card.over = false; card.ear = null; card.dim = false;
-  document.documentElement.classList.remove('note'); $('oled').after($('head')); head.key = ''; wake();
+  document.documentElement.classList.remove('note'); $('oled').after($('head')); if (head.gl && head.gl.resize) head.gl.resize(); head.key = ''; wake();
 }
 $('card').addEventListener('pointerenter', () => { card.over = true; });
 $('card').addEventListener('pointerleave', () => { card.over = false; stay(700); });
