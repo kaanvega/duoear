@@ -363,7 +363,7 @@ fn same_device(a: &str, b: &str) -> bool {
 
 /// Parses and validates the JSON of `profile:save`: 1 to [`MAX_PROFILES`]
 /// profiles, names of at most [`MAX_PROFILE_NAME`] characters without line
-/// breaks (an empty one becomes `PROFİL n`), device texts without line breaks,
+/// breaks (an empty one becomes `Profil n`), device texts without line breaks,
 /// left and right of a profile selecting different devices, `active` pointing
 /// into the list. `None` when anything is wrong.
 pub fn parse_profile_save(json: &str) -> Option<ProfileSave> {
@@ -1088,10 +1088,10 @@ mod tests {
     fn profile_save_fields_are_checked() {
         let one = |entry: &str| parsed(&format!("[{entry}]"), "0");
         assert!(one(r#"{"id":"p1","name":"EV","left":"A","right":"B"}"#).is_some());
-        // Trimmed; an empty or blank name becomes PROFİL n (n counts from 1 in the message).
+        // Trimmed; an empty or blank name becomes Profil n (n counts from 1 in the message).
         let two = parsed(r#"[{"id":null,"name":"  EV  ","left":" A ","right":"B"},{"id":null,"name":"  ","left":null,"right":null}]"#, "1").unwrap();
         assert_eq!((two.entries[0].name.as_str(), two.entries[0].left.as_str()), ("EV", "A"));
-        assert_eq!(two.entries[1].name, "PROFİL 2");
+        assert_eq!(two.entries[1].name, "Profil 2");
         assert_eq!(two.active, 1);
         // Names: 24 characters fit (not bytes), 25 do not, no line breaks inside.
         assert!(one(&format!(r#"{{"id":null,"name":"{}","left":"A","right":"B"}}"#, "İ".repeat(24))).is_some());
@@ -1160,7 +1160,7 @@ mod tests {
         // p3 is deleted but still counts, so the numbering goes on from it.
         assert_eq!((list[1].id.as_str(), list[2].id.as_str()), ("p4", "p5"));
         assert_eq!(list[1], Profile::new("p4", "Yeni", "A", "B"));
-        assert_eq!(list[2].name, "PROFİL 3");
+        assert_eq!(list[2].name, "Profil 3");
         assert_eq!(active, "p4");
         assert_eq!((list[1].offset_ms, list[1].mono, list[1].vol_left, list[1].vol_right), (0, true, 100, 100));
     }

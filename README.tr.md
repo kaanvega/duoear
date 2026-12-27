@@ -5,8 +5,8 @@
 [English](README.md) &nbsp;·&nbsp; [Teknik ayrıntılar (İngilizce)](docs/details.md)
 
 <p align="center">
-  <img src="docs/main.png" width="48%" alt="DuoEar ana penceresi: ekranda 180 ms gecikme, büyük bir kadran ve altı yuvarlak tuş">
-  <img src="docs/setup.png" width="48%" alt="DuoEar kurulum ekranı: çizgiyle çizilmiş kafa, mavi sol kulak, turuncu sağ kulak ve cihaz listesi">
+  <img src="docs/main.png" width="48%" alt="DuoEar ana penceresi: 180 ms gecikme, arkadan görünen ve iki kulağından ses yayılan bir kafa, büyük bir kadran ve altı yuvarlak tuş">
+  <img src="docs/setup.png" width="48%" alt="DuoEar kurulum ekranı: sol kulağındaki işitme cihazını gösteren çizgi kafa, altında L ve R düğmeli cihaz listesi">
 </p>
 
 Bir kulağında işitme cihazı varsa ve öbürüyle iyi duyuyorsan Windows seni seçim yapmaya zorlar: ses ya cihaza gider ya kulaklığa. İkisine birden çaldığında da Bluetooth geç kalır ve her şeyi iki kez duyarsın. DuoEar ikisine birden çalar, kablolu tarafı da Bluetooth yetişene kadar bekletir.
@@ -32,7 +32,7 @@ macOS için derleniyor ama gerçek bir Mac'te henüz kullanılmadı.
 
 Henüz kurulum paketi yok. `cargo build --release` ile [derle](docs/details.md#building) ve `target\release\duoear.exe` dosyasını çalıştır.
 
-1. İki cihazı da bağla, DuoEar'ı başlat. İlk açılışta hangi kulakta hangi cihaz olduğunu sorar.
+1. İki cihazı da bağla, DuoEar'ı başlat. İlk açılışta her kulağında ne olduğunu sorar: cihazı kafanın o yanına sürükle ya da yanındaki **L** veya **R** düğmesine bas.
 2. Tık tuşuna bas. Her kulakta saniyede bir tık duyarsın.
 3. Tek tık duyana kadar kadranı çevir. Denediğimiz işitme cihazında klasik Bluetooth için değer 160 ile 215 ms arasında çıktı.
 4. Yanlışlıkla değişmesin diye kilit tuşuna bas.

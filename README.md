@@ -6,8 +6,8 @@
 &nbsp;·&nbsp; [Türkçe](README.tr.md) &nbsp;·&nbsp; [Technical details](docs/details.md)
 
 <p align="center">
-  <img src="docs/main.png" width="48%" alt="DuoEar main window: a 180 ms delay on the display, one large dial and six round keys">
-  <img src="docs/setup.png" width="48%" alt="DuoEar setup screen: a head drawn in outline with the left ear in blue and the right ear in orange, and a list of devices">
+  <img src="docs/main.png" width="48%" alt="DuoEar main window: a 180 ms delay, a head seen from behind with sound running over it from both ears, one large dial and six round keys">
+  <img src="docs/setup.png" width="48%" alt="DuoEar setup screen: a head drawn in outline, turned to show a hearing aid on its left ear, above a list of devices with L and R buttons">
 </p>
 
 If you wear a hearing aid in one ear and hear well with the other, Windows makes you choose: sound goes to the hearing aid or to the headphone. Play it on both and Bluetooth arrives late, so you hear everything twice. DuoEar plays to both and holds the wired side back until they match.
@@ -33,7 +33,7 @@ macOS builds, but nobody has used it on a real Mac yet.
 
 There is no installer yet. [Build it](docs/details.md#building) with `cargo build --release` and run `target\release\duoear.exe`.
 
-1. Connect both devices and start DuoEar. The first time, it asks which device is in which ear.
+1. Connect both devices and start DuoEar. The first time, it asks what is in each ear: drag a device onto that side of the head, or press its **L** or **R**.
 2. Press the tick key. You hear one tick per second in each ear.
 3. Turn the dial until you hear a single tick. With the hearing aid we tried, classic Bluetooth needed between 160 and 215 ms.
 4. Press the lock key so nothing changes it by accident.

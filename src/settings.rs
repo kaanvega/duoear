@@ -25,7 +25,7 @@ pub const MAX_PROFILE_NAME: usize = 24;
 
 /// The name a profile gets when it has none; `n` counts from 1.
 pub fn default_profile_name(n: usize) -> String {
-    format!("PROFİL {n}")
+    format!("Profil {n}")
 }
 
 /// A device pair with the calibration that belongs to it (the delay depends on
@@ -175,7 +175,7 @@ impl Settings {
     }
 
     /// A settings file from before profiles has none: make one profile named
-    /// `PROFİL 1` from the current values and activate it. Does nothing when
+    /// `Profil 1` from the current values and activate it. Does nothing when
     /// profiles exist or no device is configured.
     pub fn migrate_legacy(&mut self) {
         if !self.profiles.is_empty() || (self.a.trim().is_empty() && self.b.trim().is_empty()) {
@@ -630,7 +630,7 @@ profile.p1.left=
 profile.p1.vol_left=60
 ");
         assert_eq!((s.offset_ms, s.a.as_str(), s.b.as_str(), s.vol), (77, "New", "", [100, 60]));
-        assert_eq!(s.profiles[0].name, "PROFİL 1", "no name: the numbered default");
+        assert_eq!(s.profiles[0].name, "Profil 1", "no name: the numbered default");
     }
 
     #[test]
@@ -685,7 +685,7 @@ device_b=Phonak
         let s = Settings::from_file_text(Some(text), Settings::default());
         assert_eq!(s.profiles.len(), 1);
         let p = &s.profiles[0];
-        assert_eq!((p.id.as_str(), p.name.as_str(), p.left.as_str(), p.right.as_str()), ("p1", "PROFİL 1", "Phonak", "EarPods"));
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.left.as_str(), p.right.as_str()), ("p1", "Profil 1", "Phonak", "EarPods"));
         assert_eq!((p.offset_ms, p.mono, p.vol_left, p.vol_right), (185, false, 110, 90), "left = B, right = A");
         assert_eq!(s.active_profile.as_deref(), Some("p1"));
         // Saving and loading again does not add a second one.
