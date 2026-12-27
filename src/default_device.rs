@@ -98,16 +98,25 @@ fn state_path() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(windows)]
-/// Writes the state file durably (it is what saves the user's sound after a crash).
+/// Writes the state file durably and atomically (it is what saves the user's sound after a crash).
 fn write_state(r: &Remembered) -> Result<(), String> {
     use std::io::Write;
     let p = state_path().ok_or("ayar klasörü bulunamadı")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("ayar klasörü açılamadı: {e}"))?;
     }
-    let mut f = std::fs::File::create(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    f.write_all(r.to_text().as_bytes()).map_err(|e| format!("{}: {e}", p.display()))?;
-    f.sync_all().map_err(|e| format!("{}: {e}", p.display()))
+    let tmp = p.with_extension("txt.tmp");
+    let res = (|| -> Result<(), String> {
+        let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.write_all(r.to_text().as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.sync_all().map_err(|e| format!("{}: {e}", tmp.display()))?;
+        drop(f);
+        std::fs::rename(&tmp, &p).map_err(|e| format!("{}: {e}", p.display()))
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
 }
 
 #[cfg(windows)]
@@ -178,6 +187,9 @@ mod imp {
             unk.query(&IID_IPOLICY_CONFIG, &mut raw)
                 .ok()
                 .map_err(|e| format!("IPolicyConfig arayüzü alınamadı: {e}"))?;
+            if raw.is_null() {
+                return Err("IPolicyConfig arayüzü boş döndü".into());
+            }
             // Takes ownership of the reference QueryInterface added; released on drop.
             let policy = IUnknown::from_raw(raw);
             let this = policy.as_raw();
@@ -244,20 +256,21 @@ mod imp {
             let multi = plan_engage(cur_multi.as_deref(), &sink_id, saved.multimedia.as_deref());
             let remembered = Remembered { console: console.remember.clone(), multimedia: multi.remember.clone() };
 
-            let mut guard = Self { sink_name: sink_name.into(), sink_id: sink_id.clone(), remembered: remembered.clone() };
             if !console.switch && !multi.switch {
                 if remembered.is_empty() {
                     clear_state();
                 }
-                return Ok(guard);
+                return Ok(Self { sink_name: sink_name.into(), sink_id, remembered });
             }
 
-            // Persist before switching: if we die right after, the next start can repair it.
+            // Persist before switching (and before constructing the guard, so a
+            // write failure cannot run Drop and wipe an existing crash record).
             if remembered.is_empty() {
                 clear_state();
             } else {
                 write_state(&remembered)?;
             }
+            let mut guard = Self { sink_name: sink_name.into(), sink_id: sink_id.clone(), remembered };
             let mut result = Ok(());
             if console.switch {
                 result = set_default_endpoint(&sink_id, eConsole);
@@ -277,22 +290,29 @@ mod imp {
         }
 
         /// Puts the remembered defaults back (per role, only where the sink is
-        /// still the default) and clears the crash record. Safe to call twice.
+        /// still the default) and clears the crash record once every role is
+        /// restored. Safe to call twice.
         pub fn restore(&mut self) -> Result<(), String> {
             let _com = ComGuard::new();
             let mut first_err = None;
-            for (role, remembered) in [
-                (eConsole, self.remembered.console.take()),
-                (eMultimedia, self.remembered.multimedia.take()),
+            let mut remaining = Remembered::default();
+            for (role, remembered, keep_slot) in [
+                (eConsole, self.remembered.console.take(), &mut remaining.console),
+                (eMultimedia, self.remembered.multimedia.take(), &mut remaining.multimedia),
             ] {
                 let current = default_id(role);
                 if let Some(id) = plan_restore(current.as_deref(), &self.sink_id, remembered.as_deref()) {
                     if let Err(e) = set_default_endpoint(&id, role) {
+                        *keep_slot = Some(id);
                         first_err.get_or_insert(e);
                     }
                 }
             }
-            clear_state();
+            if remaining.is_empty() {
+                clear_state();
+            } else {
+                let _ = write_state(&remaining);
+            }
             first_err.map_or(Ok(()), Err)
         }
     }

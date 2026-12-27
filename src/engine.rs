@@ -185,7 +185,12 @@ impl Reader {
 
     /// Fills one device buffer. Runs on the device's audio thread.
     pub fn fill(&mut self, out: &mut [f32], queue: &Queue, ctl: &Ctl) {
-        let frames = out.len() / self.channels;
+        let frames = if self.channels == 0 {
+            out.fill(0.0);
+            return;
+        } else {
+            out.len() / self.channels
+        };
         let delay = delay_ms(
             self.idx,
             ctl.effective_offset_ms(),
@@ -195,17 +200,24 @@ impl Reader {
         let target = (CUSHION_MS + delay) * self.src_rate / 1000.0;
         let need = frames as f64 * self.ratio;
         let jump = JUMP_MS * self.src_rate / 1000.0;
-        let mut q = queue.lock().unwrap();
+        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
 
         // Delay was shortened (or we fell far behind): skip ahead.
         let over = q.len() as f64 - (target + need);
         if over > jump {
-            q.drain(..over as usize);
+            let drop_n = (over as usize).min(q.len());
+            q.drain(..drop_n);
+            self.cur = [0.0; 2];
+            self.next = [0.0; 2];
+            self.frac = 0.0;
             self.ema = 0.0;
         }
         // Delay was lengthened: hold silence until enough audio has piled up.
         if self.playing && (q.len() as f64) < target + need - jump {
             self.playing = false;
+            self.cur = [0.0; 2];
+            self.next = [0.0; 2];
+            self.frac = 0.0;
         }
         if !self.playing {
             if (q.len() as f64) < target + need {
@@ -214,6 +226,9 @@ impl Reader {
                 return;
             }
             self.playing = true;
+            self.cur = [0.0; 2];
+            self.next = [0.0; 2];
+            self.frac = 0.0;
             self.ema = 0.0;
         }
 
@@ -488,5 +503,45 @@ mod tests {
         let mut out = vec![0.0f32; 960];
         r.fill(&mut out, &q, &ctl);
         assert!(q.lock().unwrap().len() < 48000 * 30 / 1000 + 480);
+    }
+
+    #[test]
+    fn reader_survives_poisoned_queue_mutex_and_zero_channels() {
+        let ctl = Ctl::default();
+        let q = queue_with(4000);
+        let q2 = q.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = q2.lock().unwrap();
+            panic!("poison queue");
+        })
+        .join();
+        assert!(q.is_poisoned());
+        let mut r = Reader::new(0, 48000, 48000, 2);
+        let mut out = vec![0.0f32; 960];
+        r.fill(&mut out, &q, &ctl);
+
+        let mut zero = Reader::new(0, 48000, 48000, 0);
+        let mut buf = vec![1.0f32; 16];
+        zero.fill(&mut buf, &q, &ctl);
+        assert!(buf.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn resampler_clears_stale_state_after_silence_gap() {
+        let ctl = Ctl::default();
+        ctl.mono.store(false, Relaxed);
+        let q: Queue = Arc::new(Mutex::new(VecDeque::from(vec![[0.9f32, 0.9]; 3000])));
+        let mut r = Reader::new(0, 48000, 48000, 2);
+        let mut out = vec![0.0f32; 960];
+        r.fill(&mut out, &q, &ctl);
+        // Lengthen delay so Reader drops out of playing state.
+        ctl.offset_ms.store(300, Relaxed);
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().all(|s| *s == 0.0));
+        // Replace queue with silence and restore 0 ms delay: first resumed sample must be 0, not stale 0.9.
+        ctl.offset_ms.store(0, Relaxed);
+        *q.lock().unwrap() = VecDeque::from(vec![[0.0f32, 0.0]; 3000]);
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().all(|s| *s == 0.0), "stale sample leaked after silence gap");
     }
 }

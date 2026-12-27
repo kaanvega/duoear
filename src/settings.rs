@@ -427,13 +427,31 @@ impl Settings {
 
     pub fn save(&self) {
         let Some(p) = path() else { return };
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(&p, self.to_text()) {
+        if let Err(e) = write_atomic(&p, &self.to_text()) {
             eprintln!("ayarlar kaydedilemedi ({}): {e}", p.display());
         }
     }
+}
+
+/// Writes `text` to `path` via a sibling temp file and rename so a crash or
+/// power loss mid-write cannot leave an empty settings file behind.
+fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("txt.tmp");
+    let res = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
 }
 
 #[cfg(test)]
@@ -789,5 +807,17 @@ device_b=Phonak
         s.update_from_ctl(&ctl);
         assert_eq!(s.profiles[1].offset_ms, 99);
         assert_eq!(s.profiles[0].offset_ms, 195);
+    }
+
+    #[test]
+    fn atomic_write_creates_and_replaces_without_leaving_temp_file() {
+        let dir = std::env::temp_dir().join(format!("duoear-settings-test-{}", std::process::id()));
+        let file = dir.join("settings.txt");
+        write_atomic(&file, "offset_ms=10\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "offset_ms=10\n");
+        write_atomic(&file, "offset_ms=20\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "offset_ms=20\n");
+        assert!(!file.with_extension("txt.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

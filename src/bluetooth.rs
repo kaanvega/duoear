@@ -116,11 +116,11 @@ const ENDPOINT_SUFFIXES: [&str; 3] = [" stereo", " hands-free ag audio", " hands
 /// longest matching name wins (`X` vs `X Stereo`). `None` means this is not a
 /// Bluetooth output or the device is unknown: the caller should change nothing.
 pub fn link_state(endpoint_name: &str, paired: &[PairedDevice]) -> Option<bool> {
-    let inner = parenthesised(endpoint_name)?.trim().to_lowercase();
+    let inner = crate::session::fold_case(parenthesised(endpoint_name)?.trim());
     paired
         .iter()
         .filter_map(|d| {
-            let name = d.name.trim().to_lowercase();
+            let name = crate::session::fold_case(d.name.trim());
             let matches = !name.is_empty()
                 && inner.strip_prefix(name.as_str()).is_some_and(|rest| rest.is_empty() || ENDPOINT_SUFFIXES.contains(&rest));
             matches.then_some((name.len(), d.connected))
@@ -221,8 +221,9 @@ mod tests {
 
     #[test]
     fn matching_ignores_case_and_surrounding_spaces() {
-        let paired = vec![dev("  jbl FLIP 4 ", true)];
+        let paired = vec![dev("  jbl FLIP 4 ", true), dev("L-Phonak İşitme Cihazı", false)];
         assert_eq!(link_state("Hoparlör ( Jbl Flip 4 )", &paired), Some(true));
+        assert_eq!(link_state("Kulaklıklar (L-Phonak işitme cihazı)", &paired), Some(false));
     }
 
     #[test]

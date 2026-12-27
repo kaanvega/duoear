@@ -81,6 +81,10 @@ pub fn friendly_name(dev: &IMMDevice) -> Result<String, String> {
             return Err("cihaz adı beklenmeyen türde".into());
         }
         let ptr = *(&raw.Anonymous as *const _ as *const *const u16);
+        if ptr.is_null() {
+            let _ = PropVariantClear(&mut value);
+            return Err("cihaz adı boş işaretçi".into());
+        }
         let mut len = 0;
         while *ptr.offset(len) != 0 {
             len += 1;

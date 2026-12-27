@@ -178,7 +178,7 @@ impl Stream {
                         .map_err(|e| format!("akış açılamadı: {e}"))?;
                     let _ = client.GetDevicePeriod(Some(&mut hns), None);
                 }
-                (hns / 10) as u32
+                (hns.max(0) / 10) as u32
             }
         };
         let ready = Event::new()?;

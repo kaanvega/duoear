@@ -279,15 +279,30 @@ fn input_devices() -> Result<Vec<(String, Device)>> {
         .collect())
 }
 
+/// Case-folds text for device name matching. Unlike plain `str::to_lowercase()`,
+/// Turkish `İ` becomes plain `i` (without a stray combining dot U+0307), while
+/// ASCII `I` still becomes `i` so English device names keep matching.
+pub fn fold_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            'İ' => out.push('i'),
+            '\u{0307}' => {}
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
 /// Whether a device name matches a name needle (case-insensitive substring).
 /// The Bluetooth "Hands-Free" endpoint is telephone quality, so it only matches
 /// when asked for by name. An empty needle matches nothing.
 pub fn name_matches(name: &str, needle: &str) -> bool {
-    let needle_l = needle.trim().to_lowercase();
+    let needle_l = fold_case(needle.trim());
     if needle_l.is_empty() {
         return false;
     }
-    let n = name.to_lowercase();
+    let n = fold_case(name);
     n.contains(&needle_l) && (needle_l.contains("hands-free") || !n.contains("hands-free"))
 }
 
@@ -583,15 +598,18 @@ impl Worker {
         };
 
         let wanted_game = self.wants_game(transport);
-        if let Some(o) = &self.out[idx] {
+        if let Some(o) = &mut self.out[idx] {
             let keep = !link_down
                 && conflict.is_none()
                 && !o.failed.load(Relaxed)
                 && resolved_name.as_deref() == Some(o.name.as_str())
                 && sink_rate.map_or(true, |r| r == o.src_rate)
-                && transport == o.transport
                 && wanted_game == o.wanted_game;
-            if !keep {
+            if keep {
+                // Transport metadata can arrive or change without requiring a stream rebuild
+                // when the stream kind (ordinary vs low-latency game stream) stays the same.
+                o.transport = transport;
+            } else {
                 self.out[idx] = None;
                 self.ctl.set_active(idx, false);
             }
@@ -624,6 +642,7 @@ impl Worker {
             let st = self.out_status(idx);
             st.name = resolved_name;
             st.state = DeviceState::Playing;
+            st.transport = transport;
         }
     }
 
@@ -934,6 +953,9 @@ mod tests {
     fn needles_match_case_insensitively_on_substrings() {
         assert!(name_matches("Kulaklık (EarPods)", "earpods"));
         assert!(name_matches("Realtek Digital Output (Realtek(R) Audio)", "Realtek Digital Output"));
+        assert!(name_matches("Realtek Digital Output", "digital"));
+        assert!(name_matches("Kulaklıklar (L-Phonak İşitme Cihazı)", "işitme"));
+        assert!(name_matches("Kulaklıklar (L-Phonak işitme cihazı)", "İŞİTME"));
         assert!(!name_matches("Kulaklık (EarPods)", "Phonak"));
     }
 
