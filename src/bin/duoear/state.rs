@@ -480,10 +480,15 @@ impl Shared {
                 log::event(&format!("devices: {} ear -> {name:?}: right={new_a:?} left={new_b:?}", ear_word(idx)));
                 self.set_devices(src, new_a, new_b);
             }
-            None if duoear::session::name_matches(&name, &src) => {
-                log::event(&format!("devices: {name:?} for {} ear refused: it is the audio source", ear_word(idx)));
+            None => {
+                if duoear::session::name_matches(&name, &src) {
+                    log::event(&format!("devices: {name:?} for {} ear refused: it is the audio source", ear_word(idx)));
+                } else {
+                    log::event(&format!("devices: {name:?} is already in the {} ear", ear_word(idx)));
+                }
+                // A tray menu click has flipped its check item: set it right.
+                self.repaint();
             }
-            None => log::event(&format!("devices: {name:?} is already in the {} ear", ear_word(idx))),
         }
     }
 
@@ -749,6 +754,23 @@ mod tests {
     /// Shared state whose settings "file" is a list of the delays written.
     fn shared_with(write: impl Fn(i32) + Send + Sync + 'static) -> Arc<Shared> {
         Shared::with_writer(Box::new(|| {}), Settings::default(), Box::new(move |s| write(s.offset_ms)))
+    }
+
+    #[test]
+    fn a_device_choice_that_changes_nothing_still_wakes_the_menu() {
+        let (tx, woken) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let waker = Box::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        let settings = Settings { src: "Sink".into(), a: "Wired".into(), b: "Aid".into(), ..Settings::default() };
+        let shared = Shared::with_writer(waker, settings, Box::new(|_| {}));
+        for (role, name) in [(Role::Right, "Wired"), (Role::Right, "Sink"), (Role::Sink, "Wired")] {
+            shared.choose_device(role, name.into());
+            assert!(woken.try_recv().is_ok(), "{role:?} {name}");
+        }
+        assert_eq!(shared.lock().settings.a, "Wired");
+        shared.shutdown();
     }
 
     #[test]
