@@ -12,6 +12,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # No Visual C++ runtime needed on the user's PC.
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v4
       - name: Test
@@ -23,9 +26,16 @@ jobs:
         run: |
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target/release/duoear.exe, target/release/duoear-cli.exe, README.md, README.tr.md, LICENSE dist
-          Compress-Archive dist/* "duoear-$env:GITHUB_REF_NAME-windows-x64.zip"
+          ./.github/third-party.ps1 -Out dist/THIRD-PARTY.txt
+          $zip = "duoear-$env:GITHUB_REF_NAME-windows-x64.zip"
+          Compress-Archive dist/* $zip
+          "$((Get-FileHash $zip).Hash.ToLower())  $zip" | Set-Content "$zip.sha256"
       - name: Draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME "duoear-$env:GITHUB_REF_NAME-windows-x64.zip" --draft --generate-notes --title "DuoEar $env:GITHUB_REF_NAME"
+        run: |
+          $zip = "duoear-$env:GITHUB_REF_NAME-windows-x64.zip"
+          $file = "docs/releases/$env:GITHUB_REF_NAME.md"
+          $notes = if (Test-Path $file) { '--notes-file', $file } else { , '--generate-notes' }
+          gh release create $env:GITHUB_REF_NAME $zip "$zip.sha256" --draft @notes --title "DuoEar $env:GITHUB_REF_NAME"

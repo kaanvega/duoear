@@ -30,7 +30,7 @@ macOS için derleniyor ama gerçek bir Mac'te henüz kullanılmadı.
 
 ## Başlarken
 
-Henüz kurulum paketi yok. `cargo build --release` ile [derle](docs/details.md#building) ve `target\release\duoear.exe` dosyasını çalıştır.
+Zip dosyasını [Releases](https://github.com/kaanvega/duoear/releases) sayfasından indir, kendi klasörüne çıkar ve `duoear.exe` dosyasını çalıştır. Program henüz imzalı değil, bu yüzden Windows ilk açılışta uyarabilir. İstersen [kendin de derleyebilirsin](docs/details.md#building).
 
 1. İki cihazı da bağla, DuoEar'ı başlat. İlk açılışta her kulağında ne olduğunu sorar: cihazı kafanın o yanına sürükle ya da yanındaki **L** veya **R** düğmesine bas.
 2. Tık tuşuna bas. Her kulakta saniyede bir tık duyarsın.
