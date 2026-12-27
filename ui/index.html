@@ -37,7 +37,6 @@
   .slide.on .nub { left: 24px; } .slide.on .slot::before { opacity: 1; }
   .win { position: relative; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: #09090a; box-shadow: inset 0 1px 2px #000, 0 1px 0 rgba(255,255,255,.1); cursor: pointer; }
   .win::after { content: ''; position: absolute; inset: 6px; opacity: .6; transition: opacity .15s; }
-  #min::after { inset: 10px 6px; border-radius: 1px; background: #a6a6ae; }
   #cls::after { background: linear-gradient(45deg, transparent 42%, #a6a6ae 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, #a6a6ae 42% 58%, transparent 58%); }
   .tr:hover .win::after, .win:focus-visible::after { opacity: 1; }
 
@@ -227,8 +226,7 @@
     <div class="brand">duoear<span>DE-1</span></div>
     <div class="tr">
       <div class="swp"><button class="slide on" id="pwr" role="switch" aria-checked="true" aria-label="DuoEar açık">GÜÇ<span class="slot"><span class="nub"></span></span></button><span class="setcap" aria-hidden="true">KURULUM</span></div>
-      <button class="win" id="min" aria-label="Küçült"></button>
-      <button class="win" id="cls" aria-label="Kapat"></button>
+      <button class="win" id="cls" aria-label="Tepsiye gizle"></button>
     </div>
   </div>
   <div class="glass"><canvas id="oled" width="664" height="328"></canvas>
@@ -611,8 +609,7 @@ UI -> host: window.ipc.postMessage(<string>). Plain strings, fields separated by
   tick:<0|1>       test tick on/off
   lock:<0|1>       lock the delay
   win:drag         start dragging the window
-  win:min          minimise
-  win:close        close button (the host hides the window to the tray)
+  win:close        close button or Esc (the host hides the window to the tray)
   (dev:L / dev:R are gone: devices are chosen in the setup screen and travel inside profile:save.)
 
 host -> UI (the host evaluates these calls):
@@ -796,7 +793,6 @@ knob.addEventListener('wheel', (e) => {
   e.preventDefault();
   turn(((e.deltaY || e.deltaX) < 0 ? 1 : -1) * MODES[ui.mode].step * (e.shiftKey ? 5 : 1));
 }, { passive: false });
-$('min').addEventListener('click', () => send('win:min'));
 $('cls').addEventListener('click', () => send('win:close'));
 // Anywhere on the body that is not a control drags the window.
 app.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('button, .knob, .sv')) send('win:drag'); });
@@ -804,7 +800,7 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 $('keys').addEventListener('click', (e) => { const b = e.target.closest('.rk'); if (!b) return; if (b.dataset.m) setMode(b.dataset.m); else if (b.id === 'tik') toggleTick(); else toggleLock(); });
 $('pwr').addEventListener('click', togglePower);
-// Arrow keys turn the dial, 1-4 pick the parameter, T ticks, L locks. While the setup screen is open the keys belong to it (setupKey).
+// Arrow keys turn the dial, 1-4 pick the parameter, T ticks, L locks, Esc hides the window. While the setup screen is open the keys belong to it (setupKey).
 document.addEventListener('keydown', (e) => {
   if (su.open) { setupKey(e); return; }
   const k = e.key, mul = e.shiftKey ? 5 : 1; let used = true;
@@ -813,6 +809,7 @@ document.addEventListener('keydown', (e) => {
   else if (k.length === 1 && '1234'.includes(k)) setMode(['gec', 'sol', 'sag', 'mod'][+k - 1]);
   else if (k === 't' || k === 'T') toggleTick();
   else if (k === 'l' || k === 'L') toggleLock();
+  else if (k === 'Escape' && !e.repeat && !e.target.closest('input, textarea')) send('win:close');   // a held Esc that just closed setup must not hide too
   else used = false;
   if (used) { e.preventDefault(); e.stopPropagation(); }
 });

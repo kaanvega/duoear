@@ -3,6 +3,8 @@
 //! must not wait for the app's pump, which sleeps while the window is hidden).
 //! The callbacks only change state; the menu itself (check marks, the device
 //! submenus) is changed in [`Tray::sync`], called from the app's pump.
+//! The tray is where the window is opened and closed: a left click on the icon
+//! or the first menu item toggles it.
 
 use crate::autostart;
 use crate::hotkeys;
@@ -83,6 +85,8 @@ impl Tray {
         });
         let menu = Menu::new();
         let items = (|| -> Result<(), tray_icon::menu::Error> {
+            menu.append(&MenuItem::with_id(model::ID_SHOW, "DuoEar'ı göster/gizle", true, None))?;
+            menu.append(&PredefinedMenuItem::separator())?;
             menu.append(&toggle)?;
             menu.append(&MenuItem::with_id(model::ID_TICK, "Test tıkı", true, None))?;
             menu.append(&PredefinedMenuItem::separator())?;
@@ -109,8 +113,6 @@ impl Tray {
             }
             menu.append(&hotkey_list)?;
 
-            menu.append(&PredefinedMenuItem::separator())?;
-            menu.append(&MenuItem::with_id(model::ID_SHOW, "Pencereyi göster", true, None))?;
             menu.append(&PredefinedMenuItem::separator())?;
             menu.append(&MenuItem::with_id(model::ID_QUIT, "Çıkış", true, None))
         })();
@@ -159,7 +161,7 @@ impl Tray {
             match model::parse_menu_id(&event.id.0) {
                 Some(MenuAction::Toggle) => menu_shared.toggle_enabled(),
                 Some(MenuAction::Tick) => menu_shared.toggle_tick(),
-                Some(MenuAction::Show) => menu_shared.show_window(),
+                Some(MenuAction::Show) => menu_shared.toggle_window(),
                 Some(MenuAction::Quit) => menu_shared.quit(),
                 Some(MenuAction::RefreshDevices) => menu_shared.refresh_devices(),
                 Some(MenuAction::ToggleAutostart) => {
@@ -194,6 +196,14 @@ impl Tray {
 
     pub fn present(&self) -> bool {
         self.icon.is_some()
+    }
+
+    /// The middle of the icon on screen in physical px, when the system tells.
+    pub fn center(&self) -> Option<(i32, i32)> {
+        let r = self.icon.as_ref()?.rect()?;
+        let x = r.position.x + f64::from(r.size.width) / 2.0;
+        let y = r.position.y + f64::from(r.size.height) / 2.0;
+        Some((x as i32, y as i32))
     }
 
     /// Brings icon colour, tooltip, device submenus and every check mark in

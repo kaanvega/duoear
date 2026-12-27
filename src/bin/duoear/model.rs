@@ -40,6 +40,25 @@ pub fn tooltip(enabled: bool, offset_ms: i32) -> String {
     }
 }
 
+/// A rectangle on the desktop in physical px; left or above the primary
+/// monitor the numbers are negative.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// Where the top left corner of a `width` x `height` window goes to sit in the
+/// bottom right of the work area `work`, `margin` px off its edges. A window
+/// too large for the area keeps to its left or top edge.
+pub fn corner_position(work: Area, width: i32, height: i32, margin: i32) -> (i32, i32) {
+    let x = (work.right - width - margin).max(work.left);
+    let y = (work.bottom - height - margin).max(work.top);
+    (x, y)
+}
+
 /// Backend index of the right ear, output A (wired headphone).
 pub const IDX_RIGHT: usize = 0;
 /// Backend index of the left ear, output B (Bluetooth hearing aid).
@@ -66,7 +85,6 @@ pub enum Command {
     Tick(bool),
     Lock(bool),
     WinDrag,
-    WinMin,
     WinClose,
 }
 
@@ -85,7 +103,7 @@ fn parse_int(v: &str) -> Option<i32> {
 }
 
 /// Parses the UI's plain-string messages (`offset:120`, `vol:L:80`, `power:1`,
-/// `win:min`, ...). Anything malformed (unknown word, missing or extra field,
+/// `win:close`, ...). Anything malformed (unknown word, missing or extra field,
 /// non-numeric value, flag other than 0/1) gives `None`; numbers are clamped.
 /// `profile:save:<json>` is the exception: the JSON holds ':' itself and is
 /// kept whole, and a bad one is still a command (see [`Command::ProfileSave`]).
@@ -106,7 +124,6 @@ pub fn parse_command(msg: &str) -> Option<Command> {
         ["tick", v] => Some(Command::Tick(parse_flag(v)?)),
         ["lock", v] => Some(Command::Lock(parse_flag(v)?)),
         ["win", "drag"] => Some(Command::WinDrag),
-        ["win", "min"] => Some(Command::WinMin),
         ["win", "close"] => Some(Command::WinClose),
         _ => None,
     }
@@ -623,6 +640,40 @@ mod tests {
         assert_eq!(tooltip(false, 180), "DuoEar: kapalı");
     }
 
+    fn area(left: i32, top: i32, right: i32, bottom: i32) -> Area {
+        Area { left, top, right, bottom }
+    }
+
+    #[test]
+    fn window_goes_to_the_bottom_right_of_the_work_area_wherever_the_taskbar_is() {
+        // 1920x1080 with a 48 px taskbar at the bottom, left, right and top.
+        assert_eq!(corner_position(area(0, 0, 1920, 1032), 420, 716, 12), (1488, 304));
+        assert_eq!(corner_position(area(48, 0, 1920, 1080), 420, 716, 12), (1488, 352));
+        assert_eq!(corner_position(area(0, 0, 1872, 1080), 420, 716, 12), (1440, 352));
+        assert_eq!(corner_position(area(0, 48, 1920, 1080), 420, 716, 12), (1488, 352));
+    }
+
+    #[test]
+    fn window_placement_handles_monitors_at_negative_coordinates() {
+        assert_eq!(corner_position(area(-1920, -200, 0, 832), 420, 716, 12), (-432, 104));
+        assert_eq!(corner_position(area(-2560, -1440, -640, -408), 420, 716, 12), (-1072, -1136));
+    }
+
+    #[test]
+    fn window_placement_works_in_physical_px_of_a_scaled_monitor() {
+        // 150 %: the 420x716 window and its 12 px margin arrive scaled.
+        assert_eq!(corner_position(area(0, 0, 2560, 1368), 630, 1074, 18), (1912, 276));
+    }
+
+    #[test]
+    fn a_window_too_large_for_the_work_area_keeps_to_its_top_left() {
+        // Taller than 1080p at 150 %.
+        assert_eq!(corner_position(area(0, 0, 1920, 1008), 630, 1074, 18), (1272, 0));
+        // Fits, but not with the margin.
+        assert_eq!(corner_position(area(0, 40, 1920, 760), 420, 716, 12), (1488, 40));
+        assert_eq!(corner_position(area(-800, -600, -400, -200), 420, 716, 12), (-800, -600));
+    }
+
     #[test]
     fn commands_parse() {
         assert_eq!(parse_command("ready"), Some(Command::Ready));
@@ -634,7 +685,6 @@ mod tests {
         assert_eq!(parse_command("tick:0"), Some(Command::Tick(false)));
         assert_eq!(parse_command("lock:1"), Some(Command::Lock(true)));
         assert_eq!(parse_command("win:drag"), Some(Command::WinDrag));
-        assert_eq!(parse_command("win:min"), Some(Command::WinMin));
         assert_eq!(parse_command("win:close"), Some(Command::WinClose));
         assert_eq!(parse_command("devices"), Some(Command::Devices(true)));
         assert_eq!(parse_command("devices:off"), Some(Command::Devices(false)));
@@ -670,7 +720,7 @@ mod tests {
     fn malformed_commands_are_rejected() {
         for bad in [
             "", "nope", "offset", "offset:", "offset:abc", "offset:1.5", "offset: 5", "offset:5:6", "vol:L", "vol:X:5",
-            "vol:L:x", "vol::5", "stereo:2", "stereo:", "power:yes", "tick:-1", "lock:true", "win", "win:resize",
+            "vol:L:x", "vol::5", "stereo:2", "stereo:", "power:yes", "tick:-1", "lock:true", "win", "win:resize", "win:min",
             "ready:1", "READY",
         ] {
             assert_eq!(parse_command(bad), None, "{bad:?}");

@@ -1,5 +1,6 @@
-//! DuoEar tray application: an HTML-UI window (tao + wry), system tray icon and
-//! global hotkeys on top of the `duoear` backend. No console window in release builds.
+//! DuoEar tray application: system tray icon, global hotkeys and an HTML-UI
+//! window (tao + wry), opened from the tray, on top of the `duoear` backend. No
+//! console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
@@ -14,8 +15,8 @@ mod tray;
 
 #[derive(Default)]
 pub struct Args {
-    /// Start hidden in the tray (what the autostart entry uses).
-    pub minimized: bool,
+    /// Open the window at startup; otherwise only the tray icon appears.
+    pub show: bool,
     /// Quit through the normal path after this many seconds (smoke tests).
     pub exit_after: Option<u64>,
     /// Write an event log to the settings directory.
@@ -29,7 +30,9 @@ fn parse_args() -> Args {
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--minimized" => args.minimized = true,
+            "--show" => args.show = true,
+            // Starting hidden is the default; existing autostart entries pass this.
+            "--minimized" => {}
             "--log" => args.log = true,
             "--tick" => args.tick = true,
             "--exit-after" => args.exit_after = it.next().and_then(|v| v.parse().ok()),
@@ -46,8 +49,8 @@ fn main() {
         log::enable();
     }
     log::event(&format!(
-        "start (minimized={}, exit_after={:?}, tick={})",
-        args.minimized, args.exit_after, args.tick
+        "start (show={}, exit_after={:?}, tick={})",
+        args.show, args.exit_after, args.tick
     ));
 
     // A second launch only asks the first one to show its window.

@@ -2,6 +2,11 @@
 //! (`ui/index.html`) in a wry webview, and the one event loop that keeps window,
 //! webview, tray and shared state in step.
 //!
+//! The program lives in the tray: the window starts hidden, never has a taskbar
+//! button and stays on top, and every opening puts it next to the tray. The
+//! webview is only built when the window is first shown, so a tray-only run
+//! starts no WebView2 processes.
+//!
 //! UI -> host messages (`window.ipc.postMessage`) arrive on the UI thread and
 //! are handled right in the webview's IPC callback (see [`handle_ipc`]); that
 //! callback never blocks. Everything else happens in [`App::pump`], which runs
@@ -23,14 +28,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Icon, Window, WindowBuilder};
 use wry::{WebContext, WebView, WebViewBuilder};
 
 #[cfg(windows)]
-use tao::platform::windows::WindowBuilderExtWindows;
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 #[cfg(windows)]
 use wry::WebViewBuilderExtWindows;
 
@@ -46,6 +51,8 @@ const IDLE_POLL: Duration = Duration::from_millis(250);
 /// How often the device list and the Bluetooth links are looked at while the
 /// page wants the list (the Bluetooth query takes a few ms).
 const DEVICE_POLL: Duration = Duration::from_secs(1);
+/// Gap between the opened window and the edges of the work area, logical px.
+const TRAY_MARGIN: f64 = 12.0;
 
 /// Events sent into the event loop from other threads and from the IPC callback.
 #[derive(Debug, Clone, Copy)]
@@ -65,9 +72,9 @@ enum UserEvent {
     CloseButton,
 }
 
-/// Builds the window and the webview, then runs the event loop until the
-/// program quits. Returns only when the window or the webview could not be
-/// created (settings are saved and the session is stopped by then).
+/// Builds the (hidden) window, then runs the event loop until the program
+/// quits. Returns only when the window could not be created (settings are saved
+/// and the session is stopped by then).
 pub fn run(settings: Settings, instance: Guard, args: &Args) {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -86,12 +93,26 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
-        .with_visible(!args.minimized)
+        .with_always_on_top(true)
+        .with_visible(false)
         .with_window_icon(Icon::from_rgba(icon::rgba(64, true), 64, 64).ok());
     // The DWM shadow of an undecorated window would be drawn around the whole
     // (transparent) window instead of around the UI panel.
     #[cfg(windows)]
-    let window_builder = window_builder.with_undecorated_shadow(false);
+    let window_builder = window_builder.with_undecorated_shadow(false).with_skip_taskbar(true);
+    // Skipping the taskbar only removes the button the window has at that
+    // moment, and showing it again brings one back. A window owned by a hidden
+    // one never gets a button.
+    #[cfg(windows)]
+    let owner = WindowBuilder::new().with_visible(false).build(&event_loop);
+    #[cfg(windows)]
+    let window_builder = match &owner {
+        Ok(o) => window_builder.with_owner_window(o.hwnd()),
+        Err(e) => {
+            log::event(&format!("owner window could not be created: {e}"));
+            window_builder
+        }
+    };
     let window = match window_builder.build(&event_loop) {
         Ok(w) => Rc::new(w),
         Err(e) => {
@@ -105,39 +126,21 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
     if let Some(dir) = &data_dir {
         let _ = std::fs::create_dir_all(dir);
     }
-    let mut web_context = WebContext::new(data_dir);
-    let (ipc_window, ipc_shared, ipc_proxy) = (window.clone(), shared.clone(), proxy.clone());
-    let webview_builder = WebViewBuilder::new_with_web_context(&mut web_context)
-        .with_transparent(true)
-        .with_background_color((0, 0, 0, 0))
-        .with_devtools(cfg!(debug_assertions))
-        .with_hotkeys_zoom(false)
-        .with_html(HTML)
-        .with_ipc_handler(move |req| handle_ipc(req.body(), &ipc_window, &ipc_shared, &ipc_proxy));
-    #[cfg(windows)]
-    let webview_builder = webview_builder.with_default_context_menus(false).with_browser_accelerator_keys(false);
-    let webview = match webview_builder.build(&*window) {
-        Ok(w) => w,
-        Err(e) => {
-            log::event(&format!("webview could not be created: {e}"));
-            webview_missing_message();
-            shared.shutdown();
-            return;
-        }
-    };
-    log::event("webview created");
 
     let mut app = App {
         shared,
         window,
-        webview,
-        _web_context: web_context,
+        webview: None,
+        web_context: WebContext::new(data_dir),
+        proxy,
+        #[cfg(windows)]
+        _owner: owner.ok(),
         instance,
         tray: None,
         hotkeys: None,
         exit_after: args.exit_after,
         start_tick: args.tick,
-        started_minimized: args.minimized,
+        show_at_start: args.show,
         ui_ready: false,
         force_push: false,
         last_state: None,
@@ -167,6 +170,29 @@ fn webview_data_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(local).join("duoear").join("webview"));
     }
     duoear::settings::data_dir().map(|d| d.join("webview"))
+}
+
+/// The work area (the screen without the taskbar) of the monitor that holds
+/// `at`, or of the primary monitor, in physical px.
+#[cfg(windows)]
+fn work_area(at: Option<(i32, i32)>) -> Option<model::Area> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    };
+    let (point, flags) = match at {
+        Some((x, y)) => (POINT { x, y }, MONITOR_DEFAULTTONEAREST),
+        None => (POINT::default(), MONITOR_DEFAULTTOPRIMARY),
+    };
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let found = unsafe { GetMonitorInfoW(MonitorFromPoint(point, flags), &mut info) }.as_bool();
+    let r = info.rcWork;
+    found.then_some(model::Area { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+}
+
+#[cfg(not(windows))]
+fn work_area(_at: Option<(i32, i32)>) -> Option<model::Area> {
+    None
 }
 
 /// Tells the user why there is no window (there is no console to print to).
@@ -219,7 +245,6 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::WinDrag => {
             let _ = window.drag_window();
         }
-        Command::WinMin => window.set_minimized(true),
         Command::WinClose => {
             let _ = proxy.send_event(UserEvent::CloseButton);
         }
@@ -229,9 +254,15 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
 struct App {
     shared: Arc<Shared>,
     window: Rc<Window>,
-    webview: WebView,
-    /// Must outlive the webview.
-    _web_context: WebContext,
+    /// `None` until the window is first shown. Declared before `web_context`,
+    /// which must outlive it.
+    webview: Option<WebView>,
+    web_context: WebContext,
+    /// For the webview's IPC callback.
+    proxy: EventLoopProxy<UserEvent>,
+    /// The hidden window that owns `window`, which keeps it off the taskbar.
+    #[cfg(windows)]
+    _owner: Option<Window>,
     /// Keeps the single-instance lock; also hands us second-launch requests.
     instance: Guard,
     /// Created at `StartCause::Init`, on this thread.
@@ -240,7 +271,8 @@ struct App {
     exit_after: Option<u64>,
     /// `--tick`: switch the test tick on as soon as the session runs.
     start_tick: bool,
-    started_minimized: bool,
+    /// `--show`: open the window right away.
+    show_at_start: bool,
     /// The page sent `ready`; nothing is pushed before.
     ui_ready: bool,
     /// Push the state even if it did not change (after `ready`).
@@ -306,7 +338,7 @@ impl App {
             }
             Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
                 // So the arrow keys reach the page.
-                let _ = self.webview.focus();
+                self.focus_webview();
                 self.pump();
             }
             // Minimising and restoring are noticed here.
@@ -324,7 +356,9 @@ impl App {
         self.shared.reload_autostart();
         self.shared.refresh_devices();
         let enabled = self.shared.lock().settings.enabled;
-        self.tray = Some(Tray::create(&self.shared, enabled));
+        let tray = Tray::create(&self.shared, enabled);
+        let tray_present = tray.present();
+        self.tray = Some(tray);
         self.hotkeys = hotkeys::install(&self.shared);
 
         let shared = self.shared.clone();
@@ -340,8 +374,12 @@ impl App {
                 shared.quit();
             });
         }
-        if self.started_minimized {
-            log::event("started minimized: window hidden");
+        // Only the tray icon, unless the window is needed: asked for, nothing
+        // set up yet (the page then opens its setup screen), or no tray icon to
+        // open it with.
+        let unconfigured = self.shared.lock().settings.profiles.is_empty();
+        if self.show_at_start || unconfigured || !tray_present {
+            self.shared.show_window();
         }
         self.shared.reconcile();
     }
@@ -354,12 +392,7 @@ impl App {
         // Window commands from the tray, hotkeys and second launches.
         let cmd = self.shared.lock().window_cmd.take();
         match cmd {
-            Some(WindowCmd::Show) => {
-                self.window.set_visible(true);
-                self.window.set_minimized(false);
-                self.window.set_focus();
-                let _ = self.webview.focus();
-            }
+            Some(WindowCmd::Show) => self.show(),
             Some(WindowCmd::Hide) => self.window.set_visible(false),
             Some(WindowCmd::Close) => {
                 self.exiting = true;
@@ -413,9 +446,6 @@ impl App {
         };
         self.running = status.is_some();
         self.push_devices(devices.as_deref(), &paired, &settings.src);
-        if setup_requested {
-            self.eval("window.duoear&&window.duoear.openSetup&&window.duoear.openSetup()");
-        }
         if let Some(tray) = &mut self.tray {
             tray.sync(&TrayView {
                 enabled: settings.enabled,
@@ -439,6 +469,12 @@ impl App {
             }
         }
 
+        // After the state push: the setup screen starts from the profiles the
+        // page has, and a page that was only just created has none before it.
+        if setup_requested {
+            self.eval("window.duoear&&window.duoear.openSetup&&window.duoear.openSetup()");
+        }
+
         // Level push, about 60 times a second while shown and running.
         if self.visible && self.ui_ready && now >= self.next_level {
             self.next_level = now + LEVEL_EVERY;
@@ -455,6 +491,73 @@ impl App {
                 }
                 None => {}
             }
+        }
+    }
+
+    /// Brings the window on screen, building the webview the first time. An
+    /// opening (it was hidden or minimised) puts it next to the tray.
+    fn show(&mut self) {
+        if self.webview.is_none() && !self.create_webview() {
+            return;
+        }
+        let opening = !self.window.is_visible() || self.window.is_minimized();
+        self.window.set_minimized(false);
+        if opening {
+            self.place_by_tray();
+        }
+        self.window.set_visible(true);
+        self.window.set_focus();
+        self.focus_webview();
+    }
+
+    /// Moves the window to the bottom right of the work area of the tray icon's
+    /// monitor.
+    fn place_by_tray(&self) {
+        let Some(work) = work_area(self.tray.as_ref().and_then(Tray::center)) else { return };
+        // Twice: moving to a monitor with another scale factor resizes the window.
+        for _ in 0..2 {
+            let size = self.window.outer_size();
+            let margin = (TRAY_MARGIN * self.window.scale_factor()).round() as i32;
+            let (x, y) = model::corner_position(work, size.width as i32, size.height as i32, margin);
+            self.window.set_outer_position(PhysicalPosition::new(x, y));
+        }
+    }
+
+    /// Builds the webview on the UI thread. On failure the user is told, the
+    /// window stays hidden and the next opening tries again; without a tray
+    /// icon there is no next opening, so the program quits.
+    fn create_webview(&mut self) -> bool {
+        let (window, shared, proxy) = (self.window.clone(), self.shared.clone(), self.proxy.clone());
+        let builder = WebViewBuilder::new_with_web_context(&mut self.web_context)
+            .with_transparent(true)
+            .with_background_color((0, 0, 0, 0))
+            .with_devtools(cfg!(debug_assertions))
+            .with_hotkeys_zoom(false)
+            .with_html(HTML)
+            .with_ipc_handler(move |req| handle_ipc(req.body(), &window, &shared, &proxy));
+        #[cfg(windows)]
+        let builder = builder.with_default_context_menus(false).with_browser_accelerator_keys(false);
+        match builder.build(&*self.window) {
+            Ok(webview) => {
+                log::event("webview created");
+                self.webview = Some(webview);
+                true
+            }
+            Err(e) => {
+                log::event(&format!("webview could not be created: {e}"));
+                self.window.set_visible(false);
+                webview_missing_message();
+                if !self.tray.as_ref().is_some_and(|t| t.present()) {
+                    self.shared.quit();
+                }
+                false
+            }
+        }
+    }
+
+    fn focus_webview(&self) {
+        if let Some(webview) = &self.webview {
+            let _ = webview.focus();
         }
     }
 
@@ -497,7 +600,8 @@ impl App {
     }
 
     fn eval(&mut self, script: &str) {
-        if let Err(e) = self.webview.evaluate_script(script) {
+        let Some(webview) = &self.webview else { return };
+        if let Err(e) = webview.evaluate_script(script) {
             self.script_errors += 1;
             if self.script_errors <= 3 {
                 log::event(&format!("evaluate_script failed: {e}"));
