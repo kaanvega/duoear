@@ -5,16 +5,24 @@
 #[cfg(windows)]
 mod imp {
     use windows::core::w;
-    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
     use windows::Win32::System::Threading::{
-        CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE,
+        CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject, INFINITE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
     /// Keeps the mutex (and the show-window event) alive for the whole run.
     pub struct Guard {
-        _mutex: HANDLE,
+        mutex: HANDLE,
         show: HANDLE,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            // SAFETY: `mutex` is owned exclusively by this guard and closed once.
+            // `show` is shared with the detached waiter thread until process exit.
+            let _ = unsafe { CloseHandle(self.mutex) };
+        }
     }
 
     /// `Some` for the first instance. `None` when another instance is already
@@ -23,18 +31,21 @@ mod imp {
         // The event is created first so a second launch that wins the race
         // against our startup still finds it.
         let show = unsafe { CreateEventW(None, false, false, w!("Local\\DuoEar.ShowWindow")) }.ok()?;
-        let mutex = unsafe { CreateMutexW(None, true, w!("Local\\DuoEar.SingleInstance")) }.ok()?;
+        let Ok(mutex) = (unsafe { CreateMutexW(None, true, w!("Local\\DuoEar.SingleInstance")) }) else {
+            let _ = unsafe { CloseHandle(show) };
+            return None;
+        };
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
             unsafe {
                 // Let the first instance bring its window to the front.
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
-                if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, w!("Local\\DuoEar.ShowWindow")) {
-                    let _ = SetEvent(ev);
-                }
+                let _ = SetEvent(show);
+                let _ = CloseHandle(show);
+                let _ = CloseHandle(mutex);
             }
             return None;
         }
-        Some(Guard { _mutex: mutex, show })
+        Some(Guard { mutex, show })
     }
 
     impl Guard {

@@ -23,6 +23,7 @@ const CLICK_DEBOUNCE: Duration = Duration::from_millis(300);
 /// What the tray menu shows, taken from the shared state by the pump.
 pub struct TrayView {
     pub enabled: bool,
+    pub tick: bool,
     pub tooltip: String,
     /// Output devices; `None` while the list is being fetched.
     pub devices: Option<Vec<String>>,
@@ -45,6 +46,7 @@ type ProfilesBuiltFrom = (Vec<(String, String)>, Option<String>);
 pub struct Tray {
     icon: Option<TrayIcon>,
     toggle: CheckMenuItem,
+    tick: CheckMenuItem,
     /// One submenu per [`Role`], in [`Role::ALL`] order.
     device_menus: [Submenu; 3],
     /// The check items currently in the device submenus and the state each
@@ -73,6 +75,7 @@ impl Tray {
     /// (`StartCause::Init`).
     pub fn create(shared: &Arc<Shared>, enabled: bool) -> Tray {
         let toggle = CheckMenuItem::with_id(model::ID_TOGGLE, "DuoEar'ı aç/kapat", true, enabled, None);
+        let tick = CheckMenuItem::with_id(model::ID_TICK, "Test tıkı", enabled, false, None);
         let device_menus = Role::ALL.map(|role| Submenu::new(role.title(), true));
         let profile_menu = Submenu::new("Profiller", true);
         let manage_default = CheckMenuItem::with_id(
@@ -97,7 +100,7 @@ impl Tray {
             menu.append(&MenuItem::with_id(model::ID_SHOW, "DuoEar'ı göster/gizle", true, None))?;
             menu.append(&PredefinedMenuItem::separator())?;
             menu.append(&toggle)?;
-            menu.append(&MenuItem::with_id(model::ID_TICK, "Test tıkı", true, None))?;
+            menu.append(&tick)?;
             menu.append(&PredefinedMenuItem::separator())?;
 
             menu.append(&profile_menu)?;
@@ -196,6 +199,7 @@ impl Tray {
         Tray {
             icon,
             toggle,
+            tick,
             device_menus,
             device_checks: Vec::new(),
             built_from: None,
@@ -216,6 +220,11 @@ impl Tray {
     /// The middle of the icon on screen in physical px, when the system tells.
     pub fn center(&self) -> Option<(i32, i32)> {
         let r = self.icon.as_ref()?.rect()?;
+        // When the icon sits inside Windows' overflow flyout, Shell_NotifyIconGetRect
+        // can report an empty rectangle; fall back to the primary monitor instead.
+        if r.size.width == 0 || r.size.height == 0 {
+            return None;
+        }
         let x = r.position.x + f64::from(r.size.width) / 2.0;
         let y = r.position.y + f64::from(r.size.height) / 2.0;
         Some((x as i32, y as i32))
@@ -232,6 +241,10 @@ impl Tray {
         // item's own state (not with what was last pushed) undoes that
         // whenever the real state did not follow.
         set_check(&self.toggle, view.enabled);
+        set_check(&self.tick, view.tick);
+        if self.tick.is_enabled() != view.enabled {
+            self.tick.set_enabled(view.enabled);
+        }
         set_check(&self.manage_default, view.manage_default);
         set_check(&self.le_low_latency, view.le_low_latency);
         if let Some(item) = &self.autostart {

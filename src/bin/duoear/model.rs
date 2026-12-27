@@ -259,11 +259,11 @@ pub fn picker_json(entries: &[PickerDevice]) -> String {
 /// nothing would change. When the other ear already uses `name`, it gets this
 /// ear's previous needle (the two ears swap).
 pub fn assign_ear(a: &str, b: &str, src: &str, idx: usize, name: &str) -> Option<(String, String)> {
-    if duoear::session::name_matches(name, src) {
+    if same_device(name, src) {
         return None;
     }
     let (mine, other) = if idx == IDX_RIGHT { (a, b) } else { (b, a) };
-    let new_other = if duoear::session::name_matches(name, other) { mine } else { other };
+    let new_other = if same_device(name, other) { mine } else { other };
     let (new_a, new_b) = if idx == IDX_RIGHT { (name, new_other) } else { (new_other, name) };
     if (new_a, new_b) == (a, b) {
         return None;
@@ -410,8 +410,7 @@ fn fresh_id(taken: &[&str]) -> String {
 /// the id of the profile to activate. `None` (nothing to change) when an ear
 /// is the sink's device (`src` is its name needle) or one id appears twice.
 pub fn apply_profile_save(stored: &[Profile], src: &str, save: &ProfileSave) -> Option<(Vec<Profile>, String)> {
-    let is_sink = |dev: &str| !dev.is_empty() && duoear::session::name_matches(dev, src);
-    if save.entries.iter().any(|e| is_sink(&e.left) || is_sink(&e.right)) {
+    if save.entries.iter().any(|e| same_device(&e.left, src) || same_device(&e.right, src)) {
         return None;
     }
     let mut seen: Vec<&str> = Vec::new();
@@ -889,6 +888,8 @@ mod tests {
     fn the_sink_device_is_refused() {
         assert_eq!(assign_ear("Wired", "Aid", "Steam", IDX_RIGHT, "Hoparlör (Steam Streaming Speakers)"), None);
         assert_eq!(assign_ear("Wired", "Aid", "steam", IDX_LEFT, "Hoparlör (Steam Streaming Speakers)"), None);
+        // Symmetric: a shorter needle that selects a full sink name is refused too.
+        assert_eq!(assign_ear("Wired", "Aid", "Realtek Digital Output (Realtek(R) Audio)", IDX_RIGHT, "Realtek Digital Output"), None);
         // No sink chosen: nothing is refused.
         assert!(assign_ear("Wired", "Aid", "", IDX_LEFT, "Hoparlör (Steam Streaming Speakers)").is_some());
     }
@@ -1181,6 +1182,8 @@ mod tests {
         assert_eq!(apply_profile_save(&stored(), "steam", &sink), None);
         let right = parsed(r#"[{"id":null,"name":"x","left":"Phonak","right":"Hoparlör (Steam Streaming Speakers)"}]"#, "0").unwrap();
         assert_eq!(apply_profile_save(&stored(), "Steam", &right), None);
+        let short = parsed(r#"[{"id":null,"name":"x","left":"Phonak","right":"Realtek Digital Output"}]"#, "0").unwrap();
+        assert_eq!(apply_profile_save(&stored(), "Realtek Digital Output (Realtek(R) Audio)", &short), None);
         assert!(apply_profile_save(&stored(), "", &right).is_some(), "no sink chosen: nothing is refused");
         let twice = parsed(r#"[{"id":"p1","name":"a","left":"A","right":"B"},{"id":"p1","name":"b","left":"C","right":"D"}]"#, "0").unwrap();
         assert_eq!(apply_profile_save(&stored(), "Sink", &twice), None);

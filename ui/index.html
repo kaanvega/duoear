@@ -536,7 +536,9 @@ function create(container, opts) {
     render();
     if (busy || st.active) need();
   }
-  function need() { if (!raf && !dead) raf = requestAnimationFrame(tick); }
+  function need() { if (!raf && !dead && !document.hidden) raf = requestAnimationFrame(tick); }
+  const onVis = () => { if (!document.hidden) { last = 0; need(); } };
+  document.addEventListener('visibilitychange', onVis);
   function resize() {
     const r = container.getBoundingClientRect();
     W = r.width; H = r.height; dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
@@ -577,7 +579,7 @@ function create(container, opts) {
   api.intro = () => { if (fixed) return; intro = { t: null }; yaw = FRONT; vel = 0; drag = null; render(); need(); };
   api.renderNow = () => render();
   api.jump = () => { intro = null; drag = null; freeUntil = 0; if (!fixed) yaw = target(); vel = 0; render(); need(); };
-  api.destroy = () => { dead = true; if (raf) cancelAnimationFrame(raf); ro.disconnect(); cv.remove(); };
+  api.destroy = () => { dead = true; if (raf) cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', onVis); ro.disconnect(); cv.remove(); };
   resize(); need();
   return api;
 }
@@ -717,12 +719,13 @@ window.duoear = {
 let NOW = 0, ref = 0.02, refAt = 0;
 const hist = [];
 function sample(now) {
-  const dt = refAt ? Math.max(0, now - refAt) / 1000 : 0; refAt = now;
+  const dt = refAt ? Math.max(0, Math.min(0.25, (now - refAt) / 1000)) : 0; refAt = now;
   let v = now - lvl.t < 120 ? lvl.v : 0;                          // a level older than 120 ms is silence
   ref = Math.max(0.02, v, ref * Math.exp(-dt / 3));
   v = Math.min(1, Math.pow(v / ref, 1.6));
   const prev = hist.length ? hist[hist.length - 1].v : 0;
-  hist.push({ t: now, v: Math.max(v, prev * 0.8) });             // fast attack, short release
+  const decay = dt > 0 ? Math.exp(-dt / 0.075) : 0.8;             // ~0.8 per frame at 60 Hz, independent of monitor refresh rate
+  hist.push({ t: now, v: Math.max(v, prev * decay) });            // fast attack, short release
   while (hist.length && now - hist[0].t > 1400) hist.shift();
 }
 // Signal level `ago` milliseconds in the past (0 = right now).
@@ -762,6 +765,7 @@ function turn(dv, drag) {
 }
 function quant() { return ui.mode === 'gec' ? Math.round(ui.d / 5) : ui.mode === 'mod' ? +ui.stereo : Math.round((ui.mode === 'sol' ? ui.vl : ui.vr) / 5); }
 function sync(anim) {
+  drawnOff = false;
   const m = MODES[ui.mode], a = m.angle();
   for (const el of [grip, rot]) { el.classList.toggle('anim', !!anim); el.style.transform = `rotate(${a}deg)`; }
   app.classList.toggle('off', !ui.power);
@@ -822,7 +826,7 @@ document.addEventListener('keydown', (e) => {
 // A profile is { id, name, left, right } (left / right: full device name or null). Its delay, volumes and channel mode live in the host and
 // follow the profile. Setup edits a draft copy of the list: KAYDET sends the whole draft, VAZGEÇ drops it.
 const su = { open: false, first: false, guide: false, draft: [], sel: 0, ear: 'L', editing: false, rows: [], hi: 0, reveal: false, msg: '', msgUntil: 0, introHold: false, savedAt: -1e9 };
-const ROW = 34, LIST_H = 170, NAME_MAX = 10;
+const ROW = 34, LIST_H = 170, NAME_MAX = 10, MAX_PROFILES = 8;
 let h3 = null, h3Timer = 0, introTimer = 0, msgTimer = 0, firstTimer = 0, headKey = '';   // h3: the Head3D instance while setup is open
 const anch = { L: null, R: null };                                                        // where each tag's line starts, in head-area px
 const cur = () => su.draft[su.sel];
@@ -882,6 +886,7 @@ function selectProfile(i) {
   su.msgUntil = 0; su.reveal = true; renderChips(); refresh();
 }
 function newProfile() {
+  if (su.first || su.draft.length >= MAX_PROFILES) return;
   let n = su.draft.length + 1, name; do { name = 'PROFİL ' + n++; } while (su.draft.some((p) => p.name === name));
   su.draft.push({ id: null, name, left: null, right: null });
   su.sel = su.draft.length - 1; su.guide = true; su.ear = 'L'; su.introHold = false; su.msgUntil = 0; su.reveal = true;
@@ -985,7 +990,7 @@ function renderKeys() {
   const ok = complete(cur());
   const set = (s, o) => { const b = $('sk-' + s), k = b.closest('.k'); b.disabled = !!o.dis; k.classList.toggle('dis', !!o.dis); k.classList.toggle('act', !!o.act); k.classList.toggle('pulse', !!o.pulse); };
   set('sol', { act: su.ear === 'L' }); set('sag', { act: su.ear === 'R' });
-  set('yeni', { dis: su.first }); set('sil', { dis: su.first || su.draft.length < 2 }); set('vazgec', { dis: su.first });
+  set('yeni', { dis: su.first || su.draft.length >= MAX_PROFILES }); set('sil', { dis: su.first || su.draft.length < 2 }); set('vazgec', { dis: su.first });
   set('kaydet', { act: ok, pulse: ok && su.guide && su.ear == null });           // the pip lights when saving is possible, and pulses when it is the only thing left to do
 }
 function refresh() {
@@ -995,12 +1000,20 @@ function refresh() {
 }
 function shake(el) { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
 function saveSetup() {
+  if (su.editing) { const inp = $('chips').querySelector('input'); if (inp) endEdit(true, inp); }
   const p = cur();
   if (!complete(p)) {
     shake($('sk-kaydet'));
     const e = emptyEar(p), both = p.left == null && p.right == null;
     if (!both) setEar(e); else if (su.ear == null) setEar('L');                // point at the empty ear (setEar clears the message, so say it after)
     say(both ? 'İKİ KULAK DA BOŞ · CİHAZ SEÇ' : e === 'L' ? 'SOL KULAK BOŞ · CİHAZ SEÇ' : 'SAĞ KULAK BOŞ · CİHAZ SEÇ');
+    return;
+  }
+  const blankIdx = su.draft.findIndex((q) => q.left == null && q.right == null);
+  if (blankIdx >= 0) {
+    selectProfile(blankIdx);
+    shake($('sk-kaydet'));
+    say('İKİ KULAK DA BOŞ · CİHAZ SEÇ');
     return;
   }
   send('profile:save:' + JSON.stringify({ profiles: su.draft.map(({ id, name, left, right }) => ({ id, name, left, right })), active: su.sel }));
@@ -1353,8 +1366,27 @@ function drawOled(now) {
   og.restore();
 }
 
-function frame(now) { NOW = now; sample(now); drawRing(now); drawOled(now); requestAnimationFrame(frame); }
-sync(); requestAnimationFrame(frame);
+let mainRaf = 0, drawnOff = false;
+function scheduleMain() { if (!mainRaf && !document.hidden) mainRaf = requestAnimationFrame(frame); }
+function frame(now) {
+  mainRaf = 0;
+  NOW = now;
+  if (document.hidden) return;
+  if (!su.open) {
+    if (ui.power) {
+      drawnOff = false;
+      sample(now); drawRing(now); drawOled(now);
+    } else if (!drawnOff) {
+      drawnOff = true;
+      drawRing(now); drawOled(now);
+    }
+  }
+  scheduleMain();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { refAt = 0; drawnOff = false; scheduleMain(); }
+});
+sync(); scheduleMain();
 window.addEventListener('load', () => send('ready'));
 // ================= PREVIEW: only when opened in a normal browser (no window.ipc). Fake host + synthetic level. =================
 // URL parameters: le=1 (the hearing aid plays over LE Audio) or le=unset (and its delay was never set), first=1 (no profile yet: setup opens after the boot animation), setup=1 (open straight into setup),

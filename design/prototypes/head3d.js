@@ -256,7 +256,9 @@ function create(container, opts) {
     render();
     if (busy || st.active) need();
   }
-  function need() { if (!raf && !dead) raf = requestAnimationFrame(tick); }
+  function need() { if (!raf && !dead && !document.hidden) raf = requestAnimationFrame(tick); }
+  const onVis = () => { if (!document.hidden) { last = 0; need(); } };
+  document.addEventListener('visibilitychange', onVis);
   function resize() {
     const r = container.getBoundingClientRect();
     W = r.width; H = r.height; dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
@@ -297,7 +299,7 @@ function create(container, opts) {
   api.intro = () => { if (fixed) return; intro = { t: null }; yaw = FRONT; vel = 0; drag = null; render(); need(); };
   api.renderNow = () => render();
   api.jump = () => { intro = null; drag = null; freeUntil = 0; if (!fixed) yaw = target(); vel = 0; render(); need(); };
-  api.destroy = () => { dead = true; if (raf) cancelAnimationFrame(raf); ro.disconnect(); cv.remove(); };
+  api.destroy = () => { dead = true; if (raf) cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', onVis); ro.disconnect(); cv.remove(); };
   resize(); need();
   return api;
 }

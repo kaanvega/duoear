@@ -460,6 +460,7 @@ impl App {
         if let Some(tray) = &mut self.tray {
             tray.sync(&TrayView {
                 enabled: settings.enabled,
+                tick,
                 tooltip: model::tooltip(settings.enabled, settings.effective_offset(status.as_ref().is_some_and(Status::le_active))),
                 devices: devices.clone(),
                 needles: [settings.a.clone(), settings.b.clone(), settings.src.clone()],

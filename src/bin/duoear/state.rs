@@ -107,6 +107,50 @@ impl Core {
     }
 }
 
+struct BusyGuard {
+    shared: Arc<Shared>,
+    armed: bool,
+}
+
+impl BusyGuard {
+    fn new(shared: Arc<Shared>) -> Self {
+        Self { shared, armed: true }
+    }
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.shared.lock().busy = false;
+        }
+    }
+}
+
+struct DevicesLoadingGuard {
+    shared: Arc<Shared>,
+    armed: bool,
+}
+
+impl DevicesLoadingGuard {
+    fn new(shared: Arc<Shared>) -> Self {
+        Self { shared, armed: true }
+    }
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for DevicesLoadingGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.shared.lock().devices_loading = false;
+        }
+    }
+}
+
 pub struct Shared {
     core: Mutex<Core>,
     waker: Waker,
@@ -198,17 +242,25 @@ impl Shared {
             drop(c);
             let me = self.clone();
             let spawned = std::thread::Builder::new().name("duoear-start".into()).spawn(move || {
+                let mut busy_guard = BusyGuard::new(me.clone());
                 log::event("session starting");
                 let session = Session::start(config.clone());
                 {
                     let mut c = me.lock();
                     c.session = Some(session);
                     c.busy = false;
+                    busy_guard.disarm();
                     // Anything changed while the session was starting is applied now.
                     let s = &c.settings;
-                    if (&s.src, &s.a, &s.b) != (&config.src, &config.a, &config.b) {
-                        if let Some(sess) = &c.session {
+                    if let Some(sess) = &c.session {
+                        if (&s.src, &s.a, &s.b) != (&config.src, &config.a, &config.b) {
                             sess.set_devices(&s.src, &s.a, &s.b);
+                        }
+                        if s.manage_default_device != config.manage_default_device {
+                            sess.set_manage_default_device(s.manage_default_device);
+                        }
+                        if s.le_low_latency != config.le_low_latency {
+                            sess.set_le_low_latency(s.le_low_latency);
                         }
                     }
                     c.push_to_ctl();
@@ -231,9 +283,13 @@ impl Shared {
             // The session moves into the closure; if spawning fails it is dropped
             // right here, which stops it synchronously.
             let spawned = std::thread::Builder::new().name("duoear-stop".into()).spawn(move || {
+                let mut busy_guard = BusyGuard::new(me.clone());
                 log::event("session stopping");
                 drop(session);
-                me.lock().busy = false;
+                {
+                    me.lock().busy = false;
+                    busy_guard.disarm();
+                }
                 log::event("session stopped");
                 me.repaint();
                 me.reconcile();
@@ -513,6 +569,7 @@ impl Shared {
         }
         let me = self.clone();
         let spawned = std::thread::Builder::new().name("duoear-devices".into()).spawn(move || {
+            let mut loading_guard = DevicesLoadingGuard::new(me.clone());
             let mut names = duoear::list_output_devices();
             names.sort();
             names.dedup();
@@ -524,6 +581,7 @@ impl Shared {
             c.paired = paired;
             c.transports = transports;
             c.devices_loading = false;
+            loading_guard.disarm();
             drop(c);
             me.repaint();
         });
