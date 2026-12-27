@@ -1,80 +1,63 @@
 # DuoEar
 
-Bilgisayar sesini kablolu kulaklığa ve Bluetooth işitme cihazına aynı anda, eşitlenmiş olarak çalar. Arka uç kitaplığı (`duoear`), konsol arayüzü (`duoear-cli`) ve tepsi arayüzü (`duoear`, Windows 11 ve macOS) var.
+**One ear on a wired headphone, the other on a Bluetooth hearing aid, both hearing your PC at the same moment.**
 
-## Nasıl çalışır
+[![CI](https://github.com/kaanvega/duoear/actions/workflows/ci.yml/badge.svg)](https://github.com/kaanvega/duoear/actions/workflows/ci.yml)
+&nbsp;·&nbsp; [Türkçe](README.tr.md) &nbsp;·&nbsp; [Technical details](docs/details.md)
 
-1. Windows sesi kullanılmayan bir "yutak" çıkışa gider (varsayılan: Realtek Digital Output).
-2. DuoEar o çıkışı yakalar ve iki cihaza çalar: A = kablolu (sağ kulak), B = Bluetooth (sol kulak).
-3. Bluetooth geç çaldığı için kablolu taraf ayarlanan süre kadar bekletilir.
+<p align="center">
+  <img src="docs/main.png" width="380" alt="DuoEar main window: a 180 ms delay on the display, one large dial and six round keys">
+  <img src="docs/setup.png" width="380" alt="DuoEar setup screen: a head drawn in outline with the left ear in blue and the right ear in orange, and a list of devices">
+</p>
 
-## Deneme
+If you wear a hearing aid in one ear and hear well with the other, Windows makes you choose: sound goes to the hearing aid or to the headphone. Play it on both and Bluetooth arrives late, so you hear everything twice. DuoEar plays to both and holds the wired side back until they match.
 
-1. İşitme cihazını bağla, EarPods'u tak.
-2. Windows ses ayarlarında çıkış cihazını **Realtek Digital Output** yap (ya da `--manage-default` ile bunu DuoEar'a yaptır, aşağıya bak).
-3. `target\release\duoear-cli.exe` çalıştır.
-4. `T` ile test tıkını aç. İki kulakta tek tık duyana kadar `Sağ ok` ile gecikmeyi artır (ince ayar: `Yukarı/Aşağı`).
-5. `M` ile mono/stereo dene. `Q` ile çık; ayar `%APPDATA%\duoear\settings.txt` dosyasına kaydedilir.
-6. İşin bitince Windows çıkışını eski cihaza geri al.
+## What it does
 
-Tuşlar: `Sol/Sağ` ∓5 ms, `Aşağı/Yukarı` ∓1 ms, `[ ]` kablolu ses, `; '` Bluetooth ses.
+- **Lives in the system tray.** Click the icon to open it, click again to close it. No taskbar button.
+- **Sets the delay by ear.** Turn on the test tick and turn the dial until two ticks become one.
+- **Remembers your devices.** Profiles keep a device for each ear, with its own delay and volumes.
+- **Copes with disconnects.** If the hearing aid drops out, the headphone carries on without delay. When it returns, they line up again.
+- **Knows classic Bluetooth from LE Audio.** Each has its own delay, and LE Audio gets a low latency stream. This part is new and has not been tried on LE Audio hardware yet.
+- **Puts things back.** It switches the Windows output while it is on and restores yours when you turn it off.
 
-Seçenekler: `--list` cihazları gösterir; `--src`, `--a`, `--b` cihaz adının bir parçasıyla seçim yapar (kayıtlı ayardan önceliklidir, kaydedilmez); `--tick` tıkı açık başlatır; `--seconds N` N saniye çalışıp çıkar; `--manage-default` / `--no-manage-default` Windows varsayılan çıkışının yönetimini açar/kapatır.
+## Requirements
 
-## Tepsi uygulaması (`duoear`)
+- Windows 11 with the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 normally includes
+- A wired headphone and a Bluetooth hearing aid or headphone
+- One output you do not use, such as `Realtek Digital Output`
 
-`target\release\duoear.exe` çalıştırılır: küçük bir pencere ve sistem tepsisi simgesi açılır. Pencerenin X düğmesi tepsiye gizler; kapatmak için tepsi simgesine sağ tıkla, **Çıkış**. Simgeye sol tık pencereyi açıp kapatır.
+macOS builds, but nobody has used it on a real Mac yet.
 
-- Açma/kapama anahtarı kapalıyken DuoEar hiçbir şeyi değiştirmez: Windows sesi normal çalışır. Açıkken yutak varsayılan çıkış olur (ayarlardan kapatılabilir) ve çıkışta geri verilir.
-- Kısayollar pencere gizliyken de çalışır: `Ctrl+Alt+Shift` + `Sağ/Sol` ±5 ms, `Yukarı/Aşağı` ±1 ms, `T` test tıkı, `D` aç/kapat.
-- Ayarlar bölümünde "Windows ile birlikte başlat" seçilirse program oturum açılışında gizli (`--minimized`) başlar.
-- İkinci kez başlatılırsa yeni ses oturumu açılmaz; çalışan uygulamanın penceresi öne gelir.
-- Hata ayıklama: `--log` olay günlüğünü `%APPDATA%\duoear\duoear-gui.log` dosyasına yazar, `--exit-after N` N saniye sonra normal çıkış yolundan kapanır.
-- Tepsi arayüzü, ayar dosyasında `manage_default_device` yoksa Windows varsayılan çıkış yönetimini açık başlatır; konsol arayüzünde varsayılan kapalıdır.
+## Getting started
 
-## Cihaz takılıp çıkarsa
+There is no installer yet. [Build it](docs/details.md#building) with `cargo build --release` and run `target\release\duoear.exe`.
 
-- Başlarken A ya da B bağlı olmak zorunda değil. Eksik cihaz "bağlı değil" görünür ve geri geldiğinde kendiliğinden çalmaya başlar (cihazlar yaklaşık saniyede bir taranır, akış hataları taramayı hemen tetikler).
-- B yokken A hiç ek gecikme olmadan (yalnız 20 ms tampon) çalar; B dönünce ayarlı gecikme geri gelir. A yokken B de gecikmesiz çalar.
-- Yutak cihaz yoksa hata görünür ve bulunana kadar denenir.
+1. Connect both devices and start DuoEar. The first time, it asks which device is in which ear.
+2. Press the tick key. You hear one tick per second in each ear.
+3. Turn the dial until you hear a single tick. With the hearing aid we tried, classic Bluetooth needed between 160 and 215 ms.
+4. Press the lock key so nothing changes it by accident.
 
-## Windows varsayılan çıkış yönetimi
+After that DuoEar stays in the tray. Right-click the icon for profiles, devices, starting with Windows, and quitting.
 
-`--manage-default` (ya da ayar dosyasında `manage_default_device=true`) ile DuoEar başlarken yutağı Konsol ve Multimedya rolleri için varsayılan çıkış yapar, çıkarken eski varsayılanı geri verir (yalnız varsayılan hâlâ yutaksa; sen arada başka bir cihaz seçtiysen dokunmaz). İletişim rolü değişmez.
+### Shortcuts
 
-- Eski cihazın kimliği, değiştirmeden önce `%APPDATA%\duoear\default_device.txt` dosyasına yazılır, geri verince silinir. Program çöküp varsayılan yutakta kalırsa, sonraki başlatma bu kayıttan geri verir.
-- Windows'un varsayılan cihazı ayarlamak için herkese açık bir API'si yoktur; belgelenmemiş `IPolicyConfig` COM arayüzü kullanılır. Windows güncellemesiyle bozulursa hata durum satırında görünür, ses akışı etkilenmez.
-- Yutak varsayılan olunca klavyedeki ses tuşları ve sessiz tuşu yutağın ses düzeyini değiştirir. Windows'ta yutağın yakalaması düzey değişimini zaten yansıtır, sessiz tuşunu yansıtmaz; DuoEar sessiz durumunu okuyup iki çıkışı da susturur.
+They work while the window is closed. Hold `Ctrl+Alt+Shift` and press:
 
-## Ayar dosyası
+| Key | Action |
+|---|---|
+| `Right` / `Left` | Delay ±5 ms |
+| `Up` / `Down` | Delay ±1 ms |
+| `T` | Test tick |
+| `D` | DuoEar on or off |
 
-`%APPDATA%\duoear\settings.txt` (anahtar=değer satırları). Eski dört anahtar (`offset_ms`, `mono`, `vol_a`, `vol_b`) aynen geçerlidir; yeni anahtarlar: `device_src`, `device_a`, `device_b` (cihaz adı parçaları; boş `device_b` "BT cihazı yok" demektir), `manage_default_device` ve `enabled` (tepsi arayüzünün açık/kapalı durumu; konsol arayüzü yok sayar ama korur). Bilinmeyen ya da bozuk satırlar yok sayılır.
+## Good to know
 
-## macOS
+- Sound in videos arrives as late as your Bluetooth link. DuoEar keeps your ears together, but it cannot make Bluetooth faster, so lips may be slightly off.
+- If a program opens the hearing aid's microphone, classic Bluetooth drops to phone quality. Choose another microphone.
+- The interface is in Turkish for now.
+- DuoEar is not a medical device and does not change your hearing aid's settings.
 
-macOS'ta yutak olarak ücretsiz sanal ses cihazı BlackHole 2ch kullanılır. BlackHole hem çıkış hem giriş cihazı olarak görünür; ona çalınan ses giriş tarafından yakalanır.
+## Status
 
-1. `brew install blackhole-2ch` ile kur. Cihazın görünmesi için ses servisini yeniden başlat ya da bilgisayarı yeniden başlat.
-2. İşitme cihazını bağla, kablolu kulaklığı tak.
-3. Sistem ayarlarında (Ses) çıkış cihazını **BlackHole 2ch** yap.
-4. `cargo run --release --bin duoear-cli` çalıştır. Tuşlar yukarıdakiyle aynıdır (`T` test tıkı, `Sol/Sağ` gecikme, `M` mono/stereo, `Q` çıkış).
-5. İşin bitince macOS çıkışını eski cihaza geri al.
-
-Notlar:
-
-- İlk çalıştırmada macOS, terminal için mikrofon izni sorar (BlackHole'dan yakalama "giriş" sayılır). İzin vermezsen ses yakalanmaz.
-- BlackHole çıkış olduğu sürece klavyedeki ses tuşları çalışmaz; sesi DuoEar'ın kendi tuşlarıyla ayarla (`[ ]` kablolu, `; '` Bluetooth).
-- Kablolu cihazın varsayılan adı `External Headphones` (Mac'in kulaklık girişi). Başka bir cihaz kullanacaksan `--a` ile adının bir parçasını ver, adları `--list` gösterir: `cargo run --release --bin duoear-cli -- --a "USB"`.
-- `--list` macOS'ta hem çıkış hem giriş cihazlarını gösterir; BlackHole'u iki listede de görmelisin.
-- Ayar `~/Library/Application Support/duoear/settings.txt` dosyasına kaydedilir.
-
-## Derleme
-
-Windows: Rust GNU araç zinciri (`stable-x86_64-pc-windows-gnu`) ve PATH'te MinGW `dlltool` gerekir (winget: `BrechtSanders.WinLibs.POSIX.UCRT`). macOS: normal Rust (`rustup`) yeterli.
-
-```
-cargo test
-cargo build --release
-```
-
-Çıktılar `target/release/duoear` (tepsi arayüzü), `target/release/duoear-cli` (konsol arayüzü) ve `duoear` kitaplığıdır. Kitaplığın girişi `duoear::Session`: kendi ses iş parçacığını yönetir, `ctl()` ile canlı denetimleri, `status()` ile cihaz durumlarını verir, `set_devices(...)` ile cihazları çalışırken değiştirir.
+Early, with one user so far. Bug reports are welcome in [Issues](https://github.com/kaanvega/duoear/issues). Please include the output of `duoear-cli --list`.

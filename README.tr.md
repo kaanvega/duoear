@@ -1,0 +1,61 @@
+# DuoEar
+
+**Bir kulağında kablolu kulaklık, öbüründe Bluetooth işitme cihazı: bilgisayarın sesi ikisinde aynı anda.**
+
+[English](README.md) &nbsp;·&nbsp; [Teknik ayrıntılar (İngilizce)](docs/details.md)
+
+<p align="center">
+  <img src="docs/main.png" width="380" alt="DuoEar ana penceresi: ekranda 180 ms gecikme, büyük bir kadran ve altı yuvarlak tuş">
+  <img src="docs/setup.png" width="380" alt="DuoEar kurulum ekranı: çizgiyle çizilmiş kafa, mavi sol kulak, turuncu sağ kulak ve cihaz listesi">
+</p>
+
+Bir kulağında işitme cihazı varsa ve öbürüyle iyi duyuyorsan Windows seni seçim yapmaya zorlar: ses ya cihaza gider ya kulaklığa. İkisine birden çaldığında da Bluetooth geç kalır ve her şeyi iki kez duyarsın. DuoEar ikisine birden çalar, kablolu tarafı da Bluetooth yetişene kadar bekletir.
+
+## Neler yapar
+
+- **Sistem tepsisinde yaşar.** Simgeye tıklayınca açılır, yeniden tıklayınca kapanır. Görev çubuğunda yer tutmaz.
+- **Gecikmeyi kulağınla ayarlarsın.** Test tıkını aç, iki tık tek tık olana kadar kadranı çevir.
+- **Cihazlarını hatırlar.** Her profil iki kulağın cihazını, gecikmesini ve ses düzeylerini saklar.
+- **Bağlantı kopunca durmaz.** İşitme cihazı koparsa kulaklık gecikmesiz çalmaya devam eder, cihaz dönünce yeniden eşitlenir.
+- **Klasik Bluetooth ile LE Audio'yu ayırt eder.** İkisinin gecikmesi ayrı tutulur, LE Audio düşük gecikmeli çalınır. Bu bölüm yeni, LE Audio destekli bir cihazla henüz denenmedi.
+- **Her şeyi yerine koyar.** Açıkken Windows'un ses çıkışını değiştirir, kapatınca eskisini geri verir.
+
+## Gerekenler
+
+- Windows 11 ve [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (Windows 11'de genellikle hazır gelir)
+- Kablolu bir kulaklık ve Bluetooth işitme cihazı ya da kulaklık
+- Kullanmadığın bir ses çıkışı, örneğin `Realtek Digital Output`
+
+macOS için derleniyor ama gerçek bir Mac'te henüz kullanılmadı.
+
+## Başlarken
+
+Henüz kurulum paketi yok. `cargo build --release` ile [derle](docs/details.md#building) ve `target\release\duoear.exe` dosyasını çalıştır.
+
+1. İki cihazı da bağla, DuoEar'ı başlat. İlk açılışta hangi kulakta hangi cihaz olduğunu sorar.
+2. Tık tuşuna bas. Her kulakta saniyede bir tık duyarsın.
+3. Tek tık duyana kadar kadranı çevir. Denediğimiz işitme cihazında klasik Bluetooth için değer 160 ile 215 ms arasında çıktı.
+4. Yanlışlıkla değişmesin diye kilit tuşuna bas.
+
+Bundan sonra DuoEar tepside durur. Profiller, cihazlar, Windows ile başlatma ve çıkış için simgeye sağ tıkla.
+
+### Kısayollar
+
+Pencere kapalıyken de çalışır. `Ctrl+Alt+Shift` basılıyken:
+
+| Tuş | İşlev |
+|---|---|
+| `Sağ` / `Sol` | Gecikme ±5 ms |
+| `Yukarı` / `Aşağı` | Gecikme ±1 ms |
+| `T` | Test tıkı |
+| `D` | DuoEar'ı aç ya da kapat |
+
+## Bilmen gerekenler
+
+- Videolarda ses, Bluetooth bağlantın kadar geç gelir. DuoEar iki kulağını eşitler ama Bluetooth'u hızlandıramaz, dudaklar biraz kayabilir.
+- Bir program işitme cihazının mikrofonunu açarsa klasik Bluetooth telefon kalitesine düşer. Başka bir mikrofon seç.
+- DuoEar tıbbi bir cihaz değildir ve işitme cihazının ayarlarını değiştirmez.
+
+## Durum
+
+Erken aşamada, şimdilik bir kişi kullanıyor. Hataları [Issues](https://github.com/kaanvega/duoear/issues) bölümüne yazabilirsin. `duoear-cli --list` çıktısını da ekle.

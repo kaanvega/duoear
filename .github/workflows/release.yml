@@ -1,0 +1,31 @@
+name: Release
+
+# Pushing a tag like v0.2.0 builds the Windows programs and puts them in a
+# DRAFT release, which has to be published by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --locked
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/duoear.exe, target/release/duoear-cli.exe, README.md, README.tr.md dist
+          Compress-Archive dist/* "duoear-$env:GITHUB_REF_NAME-windows-x64.zip"
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME "duoear-$env:GITHUB_REF_NAME-windows-x64.zip" --draft --generate-notes --title "DuoEar $env:GITHUB_REF_NAME"
