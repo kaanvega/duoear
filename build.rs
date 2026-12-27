@@ -33,12 +33,17 @@ fn copy_loader() -> Result<(), String> {
         .ok_or("cannot find the cargo home")?;
     let registry = cargo_home.join("registry").join("src");
     let crate_dir = format!("webview2-com-sys-{version}");
+    let arch_dir = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("x86") => "x86",
+        Ok("aarch64") => "arm64",
+        _ => "x64",
+    };
     let dll = std::fs::read_dir(&registry)
         .map_err(|e| format!("{}: {e}", registry.display()))?
         .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path().join(&crate_dir).join("x64").join("WebView2Loader.dll"))
+        .map(|entry| entry.path().join(&crate_dir).join(arch_dir).join("WebView2Loader.dll"))
         .find(|p| p.is_file())
-        .ok_or_else(|| format!("{crate_dir}/x64/WebView2Loader.dll not found under {}", registry.display()))?;
+        .ok_or_else(|| format!("{crate_dir}/{arch_dir}/WebView2Loader.dll not found under {}", registry.display()))?;
 
     // OUT_DIR is target/<profile>/build/<package>-<hash>/out (older cargo) or
     // target/<profile>/build/<package>/<hash>/out (newer): the profile

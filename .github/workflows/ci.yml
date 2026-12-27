@@ -32,4 +32,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: duoear-windows
-          path: target/release/duoear.exe
+          path: |
+            target/release/duoear.exe
+            target/release/duoear-cli.exe
