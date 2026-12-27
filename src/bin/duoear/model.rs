@@ -7,6 +7,7 @@ use duoear::settings::{default_profile_name, MAX_PROFILES, MAX_PROFILE_NAME};
 use duoear::{t, tf, Language};
 use duoear::{DeviceState, DeviceStatus, Profile, Settings, Status, Transport};
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 /// Delay range offered by the GUI, in ms. Symmetric: positive delays the right
 /// ear (output A), negative delays the left ear (output B).
@@ -61,6 +62,17 @@ pub fn corner_position(work: Area, width: i32, height: i32, margin: i32) -> (i32
     (x, y)
 }
 
+/// How long the window stays hidden before its webview is dropped, which ends
+/// the WebView2 processes.
+pub const RELEASE_AFTER: Duration = Duration::from_secs(60);
+
+/// When the webview is to be dropped, or `None` while it is to be kept: there is
+/// none, the window is on screen (`hidden_since` is `None`), or the page is
+/// `busy` with edits it has not saved.
+pub fn release_at(has_webview: bool, hidden_since: Option<Instant>, busy: bool) -> Option<Instant> {
+    hidden_since.filter(|_| has_webview && !busy).map(|since| since + RELEASE_AFTER)
+}
+
 /// Backend index of the right ear, output A (wired headphone).
 pub const IDX_RIGHT: usize = 0;
 /// Backend index of the left ear, output B (Bluetooth hearing aid).
@@ -71,6 +83,8 @@ pub const IDX_LEFT: usize = 1;
 pub enum Command {
     /// The page finished loading; answer with a state push.
     Ready,
+    /// The page holds unsaved edits (`true`, its setup screen is open) or not.
+    Busy(bool),
     /// The page wants the list of output devices (`true`), now and whenever it
     /// changes, or no longer wants it (`false`).
     Devices(bool),
@@ -138,6 +152,7 @@ pub fn parse_command(msg: &str) -> Option<Command> {
         ["ready"] => Some(Command::Ready),
         ["devices"] => Some(Command::Devices(true)),
         ["devices", "off"] => Some(Command::Devices(false)),
+        ["busy", v] => Some(Command::Busy(parse_flag(v)?)),
         ["offset", v] => Some(Command::Offset(clamp_offset(parse_int(v)?))),
         ["vol", "L", v] => Some(Command::Vol { idx: IDX_LEFT, percent: clamp_vol(parse_int(v)?) }),
         ["vol", "R", v] => Some(Command::Vol { idx: IDX_RIGHT, percent: clamp_vol(parse_int(v)?) }),
@@ -828,6 +843,24 @@ mod tests {
         assert_eq!(parse_command("win:close"), Some(Command::WinClose));
         assert_eq!(parse_command("devices"), Some(Command::Devices(true)));
         assert_eq!(parse_command("devices:off"), Some(Command::Devices(false)));
+    }
+
+    #[test]
+    fn busy_parses() {
+        assert_eq!(parse_command("busy:1"), Some(Command::Busy(true)));
+        assert_eq!(parse_command("busy:0"), Some(Command::Busy(false)));
+        for bad in ["busy", "busy:", "busy:2", "busy:1:0"] {
+            assert_eq!(parse_command(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_webview_goes_only_after_a_while_hidden_and_never_with_unsaved_edits() {
+        let hidden = Instant::now();
+        assert_eq!(release_at(true, Some(hidden), false), Some(hidden + RELEASE_AFTER));
+        assert_eq!(release_at(false, Some(hidden), false), None, "nothing to drop");
+        assert_eq!(release_at(true, None, false), None, "on screen");
+        assert_eq!(release_at(true, Some(hidden), true), None, "the setup screen is open");
     }
 
     #[test]

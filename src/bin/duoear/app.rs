@@ -5,7 +5,9 @@
 //! The program lives in the tray: the window starts hidden, never has a taskbar
 //! button and stays on top, and every opening puts it next to the tray. The
 //! webview is only built when the window is first shown, so a tray-only run
-//! starts no WebView2 processes. The page animates its way out of the tray icon
+//! starts no WebView2 processes, and it is dropped again once the window has
+//! been hidden for a while (see [`model::release_at`]); the next opening or card
+//! builds it anew. The page animates its way out of the tray icon
 //! and back into it; the window goes when the page says it is done.
 //!
 //! The same window doubles as the card: when something changes while it is
@@ -46,7 +48,7 @@ use wry::{WebContext, WebView, WebViewBuilder};
 #[cfg(windows)]
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 #[cfg(windows)]
-use wry::WebViewBuilderExtWindows;
+use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
 /// The finished UI, embedded in the exe.
 const HTML: &str = include_str!("../../../ui/index.html");
@@ -92,6 +94,8 @@ enum UserEvent {
     Tick,
     /// The page sent `ready`.
     UiReady,
+    /// The page sent `busy`: it holds unsaved edits, or no longer does.
+    Busy(bool),
     /// The page sent `devices`: it wants the list of output devices.
     DevicesRequested,
     /// The page sent `devices:off`: it does not want the list any more.
@@ -173,6 +177,8 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         window,
         alarm,
         webview: None,
+        hidden_since: None,
+        page_busy: false,
         web_context: WebContext::new(data_dir),
         proxy,
         #[cfg(windows)]
@@ -278,6 +284,9 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::Ready => {
             let _ = proxy.send_event(UserEvent::UiReady);
         }
+        Command::Busy(on) => {
+            let _ = proxy.send_event(UserEvent::Busy(on));
+        }
         Command::Devices(true) => {
             let _ = proxy.send_event(UserEvent::DevicesRequested);
         }
@@ -329,6 +338,10 @@ struct App {
     /// `None` until the window is first shown. Declared before `web_context`,
     /// which must outlive it.
     webview: Option<WebView>,
+    /// When the window was last taken off the screen.
+    hidden_since: Option<Instant>,
+    /// The page holds unsaved edits, so its webview must stay.
+    page_busy: bool,
     web_context: WebContext,
     /// For the webview's IPC callback.
     proxy: EventLoopProxy<UserEvent>,
@@ -405,6 +418,7 @@ impl App {
                 self.force_push = true;
                 self.pump();
             }
+            Event::UserEvent(UserEvent::Busy(on)) => self.page_busy = on,
             Event::UserEvent(UserEvent::DevicesRequested) => {
                 self.devices_wanted = true;
                 self.force_devices = true;
@@ -448,6 +462,7 @@ impl App {
             Event::LoopDestroyed => self.destroy(),
             _ => {}
         }
+        self.release_if_due();
         *control_flow = self.flow();
     }
 
@@ -684,7 +699,7 @@ impl App {
     /// Brings the window on screen, building the webview the first time. An
     /// opening (it was hidden or minimised) puts it next to the tray.
     fn show(&mut self) {
-        if self.webview.is_none() && !self.create_webview() {
+        if self.webview.is_none() && !self.create_webview(true) {
             return;
         }
         let opening = self.shown != Shown::Open || self.window.is_minimized();
@@ -732,6 +747,54 @@ impl App {
         self.shown = Shown::Hidden;
         self.enter_owed = false;
         self.last_icon = Instant::now();
+        self.hidden_since = Some(self.last_icon);
+    }
+
+    /// When the webview of the hidden window is to be dropped.
+    fn release_at(&self) -> Option<Instant> {
+        let hidden = self.hidden_since.filter(|_| self.shown == Shown::Hidden);
+        model::release_at(self.webview.is_some(), hidden, self.page_busy)
+    }
+
+    /// Drops the webview of a window that has been hidden long enough, which
+    /// ends the WebView2 processes, and forgets all the page was told so that
+    /// the next one is told everything. Never called from the webview's own
+    /// callback.
+    fn release_if_due(&mut self) {
+        if !self.release_at().is_some_and(|at| Instant::now() >= at) {
+            return;
+        }
+        self.webview = None;
+        self.destroy_webview_windows();
+        self.ui_ready = false;
+        self.force_push = false;
+        self.last_state = None;
+        self.devices_wanted = false;
+        self.force_devices = false;
+        self.picker_from = None;
+        self.last_picker = None;
+        self.enter_owed = false;
+        self.note_owed = None;
+        self.level_active = false;
+        log::event("webview released");
+    }
+
+    /// wry leaves the window that held a dropped webview behind (it destroys it
+    /// only for child webviews), so one would pile up per release.
+    fn destroy_webview_windows(&self) {
+        #[cfg(windows)]
+        unsafe {
+            use windows::core::w;
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, FindWindowExW};
+            loop {
+                let child = FindWindowExW(self.hwnd(), HWND::default(), w!("WRY_WEBVIEW"), None);
+                if child.0 == 0 || DestroyWindow(child).is_err() {
+                    break;
+                }
+                log::event("webview window destroyed");
+            }
+        }
     }
 
     /// Shows the window as the small card by the tray, without taking the focus
@@ -740,7 +803,8 @@ impl App {
         #[cfg(windows)]
         {
             use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
-            if self.webview.is_none() && !self.create_webview() {
+            // No message box for a card: the user did not ask for the window.
+            if self.webview.is_none() && !self.create_webview(false) {
                 self.note_owed = None;
                 return;
             }
@@ -764,9 +828,12 @@ impl App {
     }
 
     /// Lets the page know whether anyone can see it, so it stops drawing when not.
+    /// A hidden webview is also asked to hold on to less memory.
     fn set_webview_visible(&self, on: bool) {
         if let Some(webview) = &self.webview {
             let _ = webview.set_visible(on);
+            #[cfg(windows)]
+            let _ = webview.set_memory_usage_level(if on { MemoryUsageLevel::Normal } else { MemoryUsageLevel::Low });
         }
     }
 
@@ -826,10 +893,12 @@ impl App {
         }
     }
 
-    /// Builds the webview on the UI thread. On failure the user is told, the
-    /// window stays hidden and the next opening tries again; without a tray
-    /// icon there is no next opening, so the program quits.
-    fn create_webview(&mut self) -> bool {
+    /// Builds the webview on the UI thread. On failure the window stays hidden,
+    /// the next opening tries again and the user is told if `tell`; without a
+    /// tray icon there is no next opening, so the program quits.
+    fn create_webview(&mut self, tell: bool) -> bool {
+        // A new page starts without unsaved edits.
+        self.page_busy = false;
         let (window, shared, proxy) = (self.window.clone(), self.shared.clone(), self.proxy.clone());
         let builder = WebViewBuilder::new_with_web_context(&mut self.web_context)
             .with_transparent(true)
@@ -849,7 +918,10 @@ impl App {
             Err(e) => {
                 log::event(&format!("webview could not be created: {e}"));
                 self.window.set_visible(false);
-                webview_missing_message();
+                self.destroy_webview_windows();
+                if tell {
+                    webview_missing_message();
+                }
                 if !self.tray.as_ref().is_some_and(|t| t.present()) {
                     self.shared.quit();
                 }
@@ -900,13 +972,11 @@ impl App {
     fn deadline(&self) -> Option<Instant> {
         if self.shown != Shown::Hidden {
             let at = self.pump_at();
-            Some(if self.ui_ready && self.running { at.min(self.next_level) } else { at })
-        } else if self.running {
-            // Closed but playing: the icon moves, and a lost device is noticed.
-            Some(if self.live { self.next_icon } else { self.last_status + HIDDEN_POLL })
-        } else {
-            None
+            return Some(if self.ui_ready && self.running { at.min(self.next_level) } else { at });
         }
+        // Closed but playing: the icon moves, and a lost device is noticed.
+        let poll = self.running.then(|| if self.live { self.next_icon } else { self.last_status + HIDDEN_POLL });
+        [poll, self.release_at()].into_iter().flatten().min()
     }
 
     fn flow(&self) -> ControlFlow {
