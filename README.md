@@ -31,7 +31,7 @@ macOS builds, but nobody has used it on a real Mac yet.
 
 ## Getting started
 
-There is no installer yet. [Build it](docs/details.md#building) with `cargo build --release` and run `target\release\duoear.exe`.
+Download the zip from [Releases](https://github.com/kaanvega/duoear/releases), extract it to a folder of your own and run `duoear.exe`. It is not signed yet, so Windows may warn you before the first start. You can also [build it yourself](docs/details.md#building).
 
 1. Connect both devices and start DuoEar. The first time, it asks what is in each ear: drag a device onto that side of the head, or press its **L** or **R**.
 2. Press the tick key. You hear one tick per second in each ear.
