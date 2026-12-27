@@ -81,6 +81,11 @@ pub struct Settings {
     pub manage_default_device: bool,
     /// Windows only: play LE Audio outputs on a low-latency game audio stream.
     pub le_low_latency: bool,
+    /// Tray GUI: the tray icon moves with the sound.
+    pub tray_live: bool,
+    /// Tray GUI: a small card appears by the tray when something changes while
+    /// the window is closed.
+    pub tray_notes: bool,
     /// Tray GUI: the session was switched on when the program last ran, so it
     /// starts on again. The console front end ignores it but keeps it.
     pub enabled: bool,
@@ -106,6 +111,8 @@ impl Default for Settings {
             b: DEFAULT_B.into(),
             manage_default_device: false,
             le_low_latency: true,
+            tray_live: true,
+            tray_notes: true,
             enabled: true,
             locked: false,
             profiles: Vec::new(),
@@ -334,6 +341,8 @@ impl Settings {
                     s.manage_default_device = value.parse().unwrap_or(s.manage_default_device)
                 }
                 "le_low_latency" => s.le_low_latency = value.parse().unwrap_or(s.le_low_latency),
+                "tray_live" => s.tray_live = value.parse().unwrap_or(s.tray_live),
+                "tray_notes" => s.tray_notes = value.parse().unwrap_or(s.tray_notes),
                 "enabled" => s.enabled = value.parse().unwrap_or(s.enabled),
                 "locked" => s.locked = value.parse().unwrap_or(s.locked),
                 _ => {}
@@ -357,7 +366,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         let mut text = format!(
-            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nle_low_latency={}\nenabled={}\nlocked={}\n",
+            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nle_low_latency={}\ntray_live={}\ntray_notes={}\nenabled={}\nlocked={}\n",
             self.offset_ms,
             self.mono,
             self.vol[0],
@@ -367,6 +376,8 @@ impl Settings {
             one_line(&self.b),
             self.manage_default_device,
             self.le_low_latency,
+            self.tray_live,
+            self.tray_notes,
             self.enabled,
             self.locked,
         );
@@ -469,6 +480,8 @@ mod tests {
             b: "Phonak".into(),
             manage_default_device: true,
             le_low_latency: false,
+            tray_live: false,
+            tray_notes: false,
             offset_le_ms: Some(-25),
             enabled: false,
             locked: true,

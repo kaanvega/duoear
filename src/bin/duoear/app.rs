@@ -5,7 +5,12 @@
 //! The program lives in the tray: the window starts hidden, never has a taskbar
 //! button and stays on top, and every opening puts it next to the tray. The
 //! webview is only built when the window is first shown, so a tray-only run
-//! starts no WebView2 processes.
+//! starts no WebView2 processes. The page animates its way out of the tray icon
+//! and back into it; the window goes when the page says it is done.
+//!
+//! The same window doubles as the card: when something changes while it is
+//! closed, it appears small by the tray, without taking the focus, for as long
+//! as the page wants (see [`Shown`]).
 //!
 //! UI -> host messages (`window.ipc.postMessage`) arrive on the UI thread and
 //! are handled right in the webview's IPC callback (see [`handle_ipc`]); that
@@ -54,6 +59,28 @@ const IDLE_POLL: Duration = Duration::from_millis(250);
 const DEVICE_POLL: Duration = Duration::from_secs(1);
 /// Gap between the opened window and the edges of the work area, logical px.
 const TRAY_MARGIN: f64 = 12.0;
+/// The window's inner size, open and as the card by the tray, logical px.
+const FULL: LogicalSize<f64> = LogicalSize::new(420.0, 716.0);
+const CARD: LogicalSize<f64> = LogicalSize::new(344.0, 112.0);
+/// The page reports the end of its closing animation; this long is waited at most.
+const LEAVE_LIMIT: Duration = Duration::from_millis(600);
+/// A card that never reports back is taken down after this long.
+const CARD_LIMIT: Duration = Duration::from_secs(20);
+/// How often the tray icon follows the sound, and how often the rest is looked
+/// at, while the window is closed and a session runs.
+const ICON_EVERY: Duration = Duration::from_millis(66);
+const HIDDEN_POLL: Duration = Duration::from_millis(250);
+
+/// What the window is right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Hidden,
+    Open,
+    /// The page plays its closing animation; the window goes at this time at the latest.
+    Leaving(Instant),
+    /// The small card by the tray, taken down at this time at the latest.
+    Card(Instant),
+}
 
 /// Events sent into the event loop from other threads and from the IPC callback.
 #[derive(Debug, Clone, Copy)]
@@ -71,6 +98,11 @@ enum UserEvent {
     PushState,
     /// The page's close button.
     CloseButton,
+    /// The page's closing animation is over.
+    Gone,
+    /// The card is over, or was clicked.
+    NoteDone,
+    NoteOpen,
 }
 
 /// Builds the (hidden) window, then runs the event loop until the program
@@ -90,13 +122,13 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
 
     let window_builder = WindowBuilder::new()
         .with_title("DuoEar")
-        .with_inner_size(LogicalSize::new(420.0, 716.0))
+        .with_inner_size(FULL)
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
         .with_always_on_top(true)
         .with_visible(false)
-        .with_window_icon(Icon::from_rgba(icon::rgba(64, true), 64, 64).ok());
+        .with_window_icon(Icon::from_rgba(icon::rgba(64, icon::Face::still(true)), 64, 64).ok());
     // The DWM shadow of an undecorated window would be drawn around the whole
     // (transparent) window instead of around the UI panel.
     #[cfg(windows)]
@@ -150,6 +182,15 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         next_device_poll: Instant::now(),
         picker_from: None,
         last_picker: None,
+        shown: Shown::Hidden,
+        enter_owed: false,
+        note_owed: None,
+        glance: None,
+        meter: icon::Meter::default(),
+        face: icon::Face::still(false),
+        live: false,
+        next_icon: Instant::now(),
+        last_icon: Instant::now(),
         visible: false,
         running: false,
         level_active: false,
@@ -246,12 +287,23 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::Autostart(on) => shared.set_autostart(on),
         Command::ManageDefault(on) => shared.set_manage_default(on),
         Command::LeLowLatency(on) => shared.set_le_low_latency(on),
+        Command::TrayLive(on) => shared.set_tray_live(on),
+        Command::TrayNotes(on) => shared.set_tray_notes(on),
         Command::Source(name) => shared.choose_device(Role::Sink, name),
         Command::WinDrag => {
             let _ = window.drag_window();
         }
         Command::WinClose => {
             let _ = proxy.send_event(UserEvent::CloseButton);
+        }
+        Command::WinGone => {
+            let _ = proxy.send_event(UserEvent::Gone);
+        }
+        Command::NoteDone => {
+            let _ = proxy.send_event(UserEvent::NoteDone);
+        }
+        Command::NoteOpen => {
+            let _ = proxy.send_event(UserEvent::NoteOpen);
         }
     }
 }
@@ -296,7 +348,20 @@ struct App {
     picker_from: Option<(Vec<String>, Vec<PairedDevice>, Vec<(String, Transport)>, String)>,
     /// The device list last pushed to the page.
     last_picker: Option<Vec<PickerDevice>>,
-    /// Window shown and not minimised (what `Core::window_visible` mirrors).
+    shown: Shown,
+    /// The page still has to be told to play its opening animation.
+    enter_owed: bool,
+    /// A card waiting for the page to be ready.
+    note_owed: Option<String>,
+    /// The last look at what the card watches.
+    glance: Option<model::Glance>,
+    /// The tray icon: how loud, what it shows, whether it follows the sound.
+    meter: icon::Meter,
+    face: icon::Face,
+    live: bool,
+    next_icon: Instant,
+    last_icon: Instant,
+    /// Window open and not minimised (what `Core::window_visible` mirrors).
     visible: bool,
     /// A session exists (as of the last pump).
     running: bool,
@@ -317,7 +382,13 @@ impl App {
                 self.init();
                 self.pump();
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => self.pump(),
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                // With the window closed, most wake-ups are only for the icon.
+                if self.shown != Shown::Hidden || self.last_status.elapsed() >= HIDDEN_POLL {
+                    self.pump();
+                }
+                self.move_icon();
+            }
             Event::UserEvent(UserEvent::Wake) => self.pump(),
             Event::UserEvent(UserEvent::UiReady) => {
                 log::event("ui ready");
@@ -340,6 +411,22 @@ impl App {
             Event::UserEvent(UserEvent::CloseButton)
             | Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 self.close_to_tray();
+                self.pump();
+            }
+            Event::UserEvent(UserEvent::Gone) => {
+                if matches!(self.shown, Shown::Leaving(_)) {
+                    self.hide();
+                    self.pump();
+                }
+            }
+            Event::UserEvent(UserEvent::NoteDone) => {
+                if matches!(self.shown, Shown::Card(_)) {
+                    self.hide();
+                    self.pump();
+                }
+            }
+            Event::UserEvent(UserEvent::NoteOpen) => {
+                self.show();
                 self.pump();
             }
             Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
@@ -399,15 +486,18 @@ impl App {
         let cmd = self.shared.lock().window_cmd.take();
         match cmd {
             Some(WindowCmd::Show) => self.show(),
-            Some(WindowCmd::Hide) => self.window.set_visible(false),
+            Some(WindowCmd::Hide) => self.leave(),
             Some(WindowCmd::Close) => {
                 self.exiting = true;
                 return;
             }
             None => {}
         }
+        if matches!(self.shown, Shown::Leaving(at) | Shown::Card(at) if now >= at) {
+            self.hide();
+        }
         // A minimised window counts as "not shown" so the tray click restores it.
-        let visible = self.window.is_visible() && !self.window.is_minimized();
+        let visible = self.shown == Shown::Open && !self.window.is_minimized();
         if visible != self.visible {
             self.visible = visible;
             log::event(if visible { "window shown" } else { "window hidden" });
@@ -477,6 +567,20 @@ impl App {
             });
         }
 
+        let glance = model::Glance::new(&settings, tick, status.as_ref());
+        self.live = settings.tray_live;
+        self.face = icon::Face { on: settings.enabled, lost: glance.lost(), level: self.face.level };
+        if let Some(tray) = &mut self.tray {
+            tray.show_face(self.face);
+        }
+        // Something changed behind a closed window: say so with a card.
+        let news = self.glance.as_ref().and_then(|before| model::note(before, &glance));
+        self.glance = Some(glance);
+        if let Some(note) = news.filter(|_| settings.tray_notes && matches!(self.shown, Shown::Hidden | Shown::Card(_))) {
+            self.note_owed = Some(note.to_string());
+            self.show_card();
+        }
+
         // State push: only when it differs from what the page already has.
         if self.ui_ready {
             let mut state = model::state_json(&settings, busy, tick, status.as_ref(), devices.as_deref());
@@ -489,6 +593,17 @@ impl App {
             }
         }
 
+        if self.ui_ready {
+            if let Some(note) = self.note_owed.take() {
+                let (x, y) = self.icon_in_window();
+                self.eval(&format!("window.duoear&&window.duoear.note({note},{x:.0},{y:.0})"));
+            }
+            if std::mem::take(&mut self.enter_owed) {
+                let (x, y) = self.icon_in_window();
+                self.eval(&format!("window.duoear&&window.duoear.enter({x:.0},{y:.0})"));
+            }
+        }
+
         // After the state push: the setup screen starts from the profiles the
         // page has, and a page that was only just created has none before it.
         if setup_requested {
@@ -496,12 +611,13 @@ impl App {
         }
 
         // Level push, about 60 times a second while shown and running.
-        if self.visible && self.ui_ready && now >= self.next_level {
+        if self.shown != Shown::Hidden && self.ui_ready && now >= self.next_level {
             self.next_level = now + LEVEL_EVERY;
             match self.shared.level() {
                 Some(v) => {
                     self.eval(&format!("window.duoear&&window.duoear.level({v:.3})"));
                     self.level_active = true;
+                    self.icon_level(v, now);
                     self.level_pushes += 1;
                     self.level_max = self.level_max.max(v);
                 }
@@ -520,24 +636,140 @@ impl App {
         if self.webview.is_none() && !self.create_webview() {
             return;
         }
-        let opening = !self.window.is_visible() || self.window.is_minimized();
+        let opening = self.shown != Shown::Open || self.window.is_minimized();
         self.window.set_minimized(false);
         if opening {
-            self.place_by_tray();
+            // On its way out it is still in place, and simply turns round.
+            if !matches!(self.shown, Shown::Leaving(_)) {
+                self.place_by_tray(FULL, TRAY_MARGIN);
+            }
+            self.enter_owed = true;
+            self.note_owed = None;
         }
+        self.shown = Shown::Open;
+        self.set_webview_visible(true);
         self.window.set_visible(true);
         self.window.set_focus();
         self.focus_webview();
     }
 
-    /// Moves the window to the bottom right of the work area of the tray icon's
-    /// monitor.
-    fn place_by_tray(&self) {
-        let Some(work) = work_area(self.tray.as_ref().and_then(Tray::center)) else { return };
+    /// Asks the page for its closing animation; [`App::hide`] follows it.
+    fn leave(&mut self) {
+        if self.shown != Shown::Open {
+            return;
+        }
+        if !self.ui_ready || self.window.is_minimized() {
+            self.hide();
+            return;
+        }
+        self.shown = Shown::Leaving(Instant::now() + LEAVE_LIMIT);
+        let (x, y) = self.icon_in_window();
+        self.eval(&format!("window.duoear&&window.duoear.leave({x:.0},{y:.0})"));
+    }
+
+    /// Takes the window off the screen, open or card.
+    fn hide(&mut self) {
+        // The card was shown behind tao's back (see `show_card`), so it has to
+        // be hidden the same way; for the open window both are needed.
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+            let _ = ShowWindow(self.hwnd(), SW_HIDE);
+        }
+        self.window.set_visible(false);
+        self.set_webview_visible(false);
+        self.shown = Shown::Hidden;
+        self.enter_owed = false;
+        self.last_icon = Instant::now();
+    }
+
+    /// Shows the window as the small card by the tray, without taking the focus
+    /// from the program the user is in.
+    fn show_card(&mut self) {
+        #[cfg(windows)]
+        {
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+            if self.webview.is_none() && !self.create_webview() {
+                self.note_owed = None;
+                return;
+            }
+            if !matches!(self.shown, Shown::Card(_)) {
+                self.place_by_tray(CARD, 0.0);
+                self.set_webview_visible(true);
+                // tao would activate the window.
+                let _ = unsafe { ShowWindow(self.hwnd(), SW_SHOWNOACTIVATE) };
+            }
+            self.shown = Shown::Card(Instant::now() + CARD_LIMIT);
+        }
+        #[cfg(not(windows))]
+        {
+            self.note_owed = None;
+        }
+    }
+
+    #[cfg(windows)]
+    fn hwnd(&self) -> windows::Win32::Foundation::HWND {
+        windows::Win32::Foundation::HWND(self.window.hwnd() as _)
+    }
+
+    /// Lets the page know whether anyone can see it, so it stops drawing when not.
+    fn set_webview_visible(&self, on: bool) {
+        if let Some(webview) = &self.webview {
+            let _ = webview.set_visible(on);
+        }
+    }
+
+    /// The tray icon's middle in the page's coordinates, which is where the
+    /// page's animations start and end. Without an icon: the bottom right corner.
+    fn icon_in_window(&self) -> (f64, f64) {
+        let size = if matches!(self.shown, Shown::Card(_)) { CARD } else { FULL };
+        match (self.tray.as_ref().and_then(Tray::center), self.window.outer_position()) {
+            (Some((x, y)), Ok(at)) => {
+                let k = self.window.scale_factor();
+                (f64::from(x - at.x) / k, f64::from(y - at.y) / k)
+            }
+            _ => (size.width, size.height),
+        }
+    }
+
+    /// One step of the icon's motion while the window is closed.
+    fn move_icon(&mut self) {
+        let now = Instant::now();
+        if self.shown != Shown::Hidden || now < self.next_icon {
+            return;
+        }
+        self.next_icon = now + ICON_EVERY;
+        let level = self.shared.level().unwrap_or(0.0);
+        self.icon_level(level, now);
+    }
+
+    /// Feeds the icon a level; whoever reads the level passes it on, because
+    /// reading takes it.
+    fn icon_level(&mut self, level: f32, now: Instant) {
+        if now.duration_since(self.last_icon) < ICON_EVERY / 2 {
+            return;
+        }
+        let dt = now.duration_since(self.last_icon).as_secs_f32();
+        self.last_icon = now;
+        let level = self.meter.push(level, dt);
+        self.face.level = if self.live && self.face.on { level } else { 0 };
+        if let Some(tray) = &mut self.tray {
+            tray.show_face(self.face);
+        }
+    }
+
+    /// Gives the window this inner size and moves it to the bottom right of the
+    /// work area of the tray icon's monitor. The window has no frame, so its
+    /// inner size is all of it.
+    fn place_by_tray(&self, size: LogicalSize<f64>, margin: f64) {
+        let work = work_area(self.tray.as_ref().and_then(Tray::center));
         // Twice: moving to a monitor with another scale factor resizes the window.
         for _ in 0..2 {
-            let size = self.window.outer_size();
-            let margin = (TRAY_MARGIN * self.window.scale_factor()).round() as i32;
+            self.window.set_inner_size(size);
+            let Some(work) = work else { return };
+            let scale = self.window.scale_factor();
+            let size = size.to_physical::<u32>(scale);
+            let margin = (margin * scale).round() as i32;
             let (x, y) = model::corner_position(work, size.width as i32, size.height as i32, margin);
             self.window.set_outer_position(PhysicalPosition::new(x, y));
         }
@@ -617,10 +849,13 @@ impl App {
     fn flow(&self) -> ControlFlow {
         if self.exiting {
             ControlFlow::Exit
-        } else if self.visible && self.ui_ready && self.running {
+        } else if self.shown != Shown::Hidden && self.ui_ready && self.running {
             ControlFlow::WaitUntil(self.next_level)
-        } else if self.visible {
-            ControlFlow::WaitUntil(Instant::now() + IDLE_POLL)
+        } else if self.shown != Shown::Hidden {
+            ControlFlow::WaitUntil(Instant::now() + if self.shown == Shown::Open { IDLE_POLL } else { IDLE_POLL / 5 })
+        } else if self.running {
+            // Closed but playing: the icon moves, and a lost device is noticed.
+            ControlFlow::WaitUntil(if self.live { self.next_icon } else { self.last_status + HIDDEN_POLL })
         } else {
             ControlFlow::Wait
         }
@@ -643,7 +878,7 @@ impl App {
             return;
         }
         if self.tray.as_ref().is_some_and(|t| t.present()) {
-            self.window.set_visible(false);
+            self.leave();
             self.shared.lock().window_visible = false;
             log::event("window closed to tray");
         } else {
@@ -654,7 +889,11 @@ impl App {
     /// Last event of the loop (`run` never returns): stop the session, save,
     /// and take the tray icon and the hotkeys down properly.
     fn destroy(&mut self) {
-        log::event(&format!("level pushes: {}, largest level: {:.3}", self.level_pushes, self.level_max));
+        let pictures = self.tray.as_ref().map_or(0, |t| t.pictures);
+        log::event(&format!(
+            "level pushes: {}, largest level: {:.3}, icon pictures: {pictures}",
+            self.level_pushes, self.level_max
+        ));
         self.shared.shutdown();
         self.tray = None;
         self.hotkeys = None;

@@ -90,10 +90,17 @@ pub enum Command {
     Autostart(bool),
     ManageDefault(bool),
     LeLowLatency(bool),
+    TrayLive(bool),
+    TrayNotes(bool),
     /// The settings screen: the full name of the output Windows plays into.
     Source(String),
     WinDrag,
     WinClose,
+    /// The closing animation is over: the window can go.
+    WinGone,
+    /// The card by the tray has gone, or was clicked.
+    NoteDone,
+    NoteOpen,
 }
 
 fn parse_flag(v: &str) -> Option<bool> {
@@ -139,8 +146,13 @@ pub fn parse_command(msg: &str) -> Option<Command> {
         ["set", "autostart", v] => Some(Command::Autostart(parse_flag(v)?)),
         ["set", "output", v] => Some(Command::ManageDefault(parse_flag(v)?)),
         ["set", "lowlat", v] => Some(Command::LeLowLatency(parse_flag(v)?)),
+        ["set", "live", v] => Some(Command::TrayLive(parse_flag(v)?)),
+        ["set", "notes", v] => Some(Command::TrayNotes(parse_flag(v)?)),
         ["win", "drag"] => Some(Command::WinDrag),
         ["win", "close"] => Some(Command::WinClose),
+        ["win", "gone"] => Some(Command::WinGone),
+        ["note", "done"] => Some(Command::NoteDone),
+        ["note", "open"] => Some(Command::NoteOpen),
         _ => None,
     }
 }
@@ -352,10 +364,77 @@ pub fn settings_json(settings: &Settings, autostart: Option<bool>, devices: Opti
         "autostart": autostart,
         "output": duoear::default_device::SUPPORTED.then_some(settings.manage_default_device),
         "lowlat": cfg!(windows).then_some(settings.le_low_latency),
+        "live": settings.tray_live,
+        "notes": settings.tray_notes,
         "source": short_label(&settings.src),
         "sources": sources,
         "version": env!("CARGO_PKG_VERSION"),
     })
+}
+
+// ---- the card by the tray ----------------------------------------------------
+
+/// What the card watches, taken at each look at the shared state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Glance {
+    pub on: bool,
+    pub tick: bool,
+    /// The delay in effect.
+    pub offset: i32,
+    /// Id and name of the active profile.
+    pub profile: Option<(String, String)>,
+    /// Per backend index: short device name and what it is doing (the words of
+    /// the state object).
+    pub ears: [(String, &'static str); 2],
+}
+
+impl Glance {
+    pub fn new(settings: &Settings, tick: bool, status: Option<&Status>) -> Self {
+        let ear = |needle: &str, d: Option<&DeviceStatus>| {
+            (short_label(d.and_then(|d| d.name.as_deref()).unwrap_or(needle)), device_state_word(needle, d))
+        };
+        Self {
+            on: settings.enabled,
+            tick,
+            offset: settings.effective_offset(status.is_some_and(Status::le_active)),
+            profile: settings.active().map(|p| (p.id.clone(), p.name.clone())),
+            ears: [ear(&settings.a, status.map(|s| &s.a)), ear(&settings.b, status.map(|s| &s.b))],
+        }
+    }
+
+    /// Ears whose device should play but does not, as the icon wants them: left, right.
+    pub fn lost(&self) -> [bool; 2] {
+        [IDX_LEFT, IDX_RIGHT].map(|i| matches!(self.ears[i].1, "missing" | "error"))
+    }
+}
+
+/// The card for what changed between two looks, as the page gets it, or `None`
+/// when nothing worth a card did. The most telling change wins: switching off
+/// also stops the tick and the devices, and only says that it is off.
+pub fn note(before: &Glance, now: &Glance) -> Option<Value> {
+    if before.on != now.on {
+        return Some(json!({ "kind": "power", "on": now.on }));
+    }
+    if before.profile != now.profile {
+        let (id, name) = now.profile.as_ref()?;
+        // A new name for the same profile is not a change of profile.
+        return (before.profile.as_ref().map(|p| &p.0) != Some(id)).then(|| json!({ "kind": "profile", "name": name }));
+    }
+    for (i, ear) in [(IDX_LEFT, "L"), (IDX_RIGHT, "R")] {
+        let ((was_label, was), (label, is)) = (&before.ears[i], &now.ears[i]);
+        // Another device in the ear, or the start of a session, is no news.
+        let kind = match (*was, *is) {
+            _ if was_label != label => continue,
+            ("playing", "missing" | "error") => "lost",
+            ("missing" | "error", "playing") => "back",
+            _ => continue,
+        };
+        return Some(json!({ "kind": kind, "ear": ear, "label": label }));
+    }
+    if before.tick != now.tick {
+        return Some(json!({ "kind": "tick", "on": now.tick }));
+    }
+    (before.offset != now.offset).then(|| json!({ "kind": "delay", "ms": now.offset }))
 }
 
 // ---- profiles ---------------------------------------------------------------
@@ -813,6 +892,10 @@ mod tests {
         assert_eq!(parse_command("set:autostart:1"), Some(Command::Autostart(true)));
         assert_eq!(parse_command("set:output:0"), Some(Command::ManageDefault(false)));
         assert_eq!(parse_command("set:lowlat:1"), Some(Command::LeLowLatency(true)));
+        assert_eq!(parse_command("set:live:0"), Some(Command::TrayLive(false)));
+        assert_eq!(parse_command("set:notes:1"), Some(Command::TrayNotes(true)));
+        assert_eq!(parse_command("win:gone"), Some(Command::WinGone));
+        assert_eq!((parse_command("note:done"), parse_command("note:open")), (Some(Command::NoteDone), Some(Command::NoteOpen)));
         assert_eq!(parse_command("source:Hoparlör (A: B)"), Some(Command::Source("Hoparlör (A: B)".into())));
         for bad in ["set", "set:autostart", "set:autostart:2", "set:other:1", "source", "source:", "source:  ", "source:a\nb"] {
             assert_eq!(parse_command(bad), None, "{bad:?}");
@@ -832,6 +915,45 @@ mod tests {
         let v = settings_json(&Settings { a: String::new(), b: String::new(), ..s }, None, Some(&devices));
         assert_eq!((v["sources"].as_array().unwrap().len(), &v["autostart"]), (4, &Value::Null));
         assert_eq!(settings_json(&Settings::default(), None, None)["sources"], json!([]));
+    }
+
+    fn glance() -> Glance {
+        Glance {
+            on: true,
+            tick: false,
+            offset: 180,
+            profile: Some(("p1".into(), "Ev".into())),
+            ears: [("EarPods".into(), "playing"), ("Aid".into(), "playing")],
+        }
+    }
+
+    #[test]
+    fn a_card_tells_what_changed() {
+        let a = glance();
+        assert_eq!(note(&a, &a), None);
+        assert_eq!(note(&a, &Glance { offset: 181, ..a.clone() }), Some(json!({ "kind": "delay", "ms": 181 })));
+        assert_eq!(note(&a, &Glance { tick: true, ..a.clone() }), Some(json!({ "kind": "tick", "on": true })));
+        let other = Glance { profile: Some(("p2".into(), "Salon".into())), offset: 40, ..a.clone() };
+        assert_eq!(note(&a, &other), Some(json!({ "kind": "profile", "name": "Salon" })), "its delay comes along silently");
+        let renamed = Glance { profile: Some(("p1".into(), "Oda".into())), ..a.clone() };
+        assert_eq!(note(&a, &renamed), None);
+        let gone = Glance { ears: [a.ears[0].clone(), ("Aid".into(), "missing")], ..a.clone() };
+        assert_eq!(note(&a, &gone), Some(json!({ "kind": "lost", "ear": "L", "label": "Aid" })));
+        assert_eq!(note(&gone, &a), Some(json!({ "kind": "back", "ear": "L", "label": "Aid" })));
+        assert_eq!((a.lost(), gone.lost()), ([false, false], [true, false]));
+    }
+
+    #[test]
+    fn starting_stopping_and_swapping_devices_make_no_device_cards() {
+        let a = glance();
+        let idle = [("EarPods".to_string(), "idle"), ("Aid".to_string(), "idle")];
+        let off = Glance { on: false, ears: idle.clone(), ..a.clone() };
+        assert_eq!(note(&a, &off), Some(json!({ "kind": "power", "on": false })));
+        assert_eq!(note(&Glance { ears: idle.clone(), ..a.clone() }, &a), None, "the session has just started");
+        let missing = Glance { ears: [a.ears[0].clone(), ("Aid".into(), "missing")], ..a.clone() };
+        assert_eq!(note(&Glance { ears: idle, ..a.clone() }, &missing), None);
+        let swapped = Glance { ears: [a.ears[0].clone(), ("JBL".into(), "missing")], ..a.clone() };
+        assert_eq!(note(&a, &swapped), None);
     }
 
     #[test]

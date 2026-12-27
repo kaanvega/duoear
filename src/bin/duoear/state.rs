@@ -535,6 +535,22 @@ impl Shared {
         self.repaint();
     }
 
+    pub fn set_tray_live(&self, on: bool) {
+        let mut c = self.lock();
+        c.settings.tray_live = on;
+        c.mark_dirty();
+        drop(c);
+        self.repaint();
+    }
+
+    pub fn set_tray_notes(&self, on: bool) {
+        let mut c = self.lock();
+        c.settings.tray_notes = on;
+        c.mark_dirty();
+        drop(c);
+        self.repaint();
+    }
+
     /// Reads the autostart entry (a registry read) into the shared state.
     pub fn reload_autostart(&self) {
         let on = autostart::is_enabled();

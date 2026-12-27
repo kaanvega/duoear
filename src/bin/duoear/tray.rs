@@ -8,7 +8,7 @@
 
 use crate::autostart;
 use crate::hotkeys;
-use crate::icon;
+use crate::icon::{self, Face};
 use crate::log;
 use crate::model::{self, MenuAction, Role};
 use crate::state::Shared;
@@ -62,12 +62,15 @@ pub struct Tray {
     le_low_latency: CheckMenuItem,
     /// Only on platforms with an autostart.
     autostart: Option<CheckMenuItem>,
-    /// (enabled, tooltip) last pushed to the tray, to avoid redundant updates.
-    last: Option<(bool, String)>,
+    /// The tooltip and the picture last pushed to the tray, to avoid redundant updates.
+    last_tooltip: Option<String>,
+    last_face: Option<Face>,
+    /// How often the picture was replaced, for the log.
+    pub pictures: u32,
 }
 
-fn icon_for(enabled: bool) -> Option<Icon> {
-    Icon::from_rgba(icon::rgba(32, enabled), 32, 32).ok()
+fn icon_for(face: Face) -> Option<Icon> {
+    Icon::from_rgba(icon::rgba(32, face), 32, 32).ok()
 }
 
 impl Tray {
@@ -137,7 +140,7 @@ impl Tray {
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .with_tooltip(model::tooltip(enabled, shared.lock().settings.offset_ms));
-        if let Some(i) = icon_for(enabled) {
+        if let Some(i) = icon_for(Face::still(enabled)) {
             builder = builder.with_icon(i);
         }
         let icon = match builder.build() {
@@ -209,7 +212,9 @@ impl Tray {
             manage_default,
             le_low_latency,
             autostart,
-            last: None,
+            last_tooltip: None,
+            last_face: None,
+            pictures: 0,
         }
     }
 
@@ -234,7 +239,7 @@ impl Tray {
     /// line with the state. Runs on the UI thread on every pump, so it only
     /// does work when something differs.
     pub fn sync(&mut self, view: &TrayView) {
-        self.sync_icon(view);
+        self.sync_tooltip(view);
         self.sync_devices(view);
         self.sync_profiles(view);
         // A menu flips a check item on click by itself; comparing with the
@@ -255,20 +260,27 @@ impl Tray {
         }
     }
 
-    fn sync_icon(&mut self, view: &TrayView) {
-        let key = (view.enabled, view.tooltip.clone());
-        if self.last.as_ref() == Some(&key) {
+    fn sync_tooltip(&mut self, view: &TrayView) {
+        if self.last_tooltip.as_ref() == Some(&view.tooltip) {
             return;
         }
         if let Some(tray) = &self.icon {
-            let _ = tray.set_tooltip(Some(&key.1));
-            if self.last.as_ref().map(|l| l.0) != Some(view.enabled) {
-                if let Some(i) = icon_for(view.enabled) {
-                    let _ = tray.set_icon(Some(i));
-                }
-            }
+            let _ = tray.set_tooltip(Some(&view.tooltip));
         }
-        self.last = Some(key);
+        self.last_tooltip = Some(view.tooltip.clone());
+    }
+
+    /// Shows this picture. Called many times a second while sound plays; the
+    /// icon is only replaced when it would look different.
+    pub fn show_face(&mut self, face: Face) {
+        if self.last_face == Some(face) {
+            return;
+        }
+        if let (Some(tray), Some(i)) = (&self.icon, icon_for(face)) {
+            let _ = tray.set_icon(Some(i));
+            self.pictures += 1;
+        }
+        self.last_face = Some(face);
     }
 
     /// Rebuilds the profile submenu (one check item per profile, then

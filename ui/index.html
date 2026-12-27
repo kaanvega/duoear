@@ -265,6 +265,20 @@
   .ghost .ic { width: 30px; height: 30px; background: #0c0c0e; color: #fff; }
   .ghost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  /* ---------- out of the tray, and the card by it ---------- */
+  html.away .app, html.note .app { opacity: 0; pointer-events: none; }                 /* not visibility: its parts would fade in late */
+  html.note .app { position: absolute; }
+  .card { display: none; position: relative; flex: none; width: 312px; height: 80px; align-items: center; gap: 13px; padding: 0 18px 0 4px; border: 0; border-radius: 24px; overflow: hidden; text-align: left; cursor: pointer;
+    background: linear-gradient(172deg, #27272b, #141416); box-shadow: 0 10px 20px rgba(0,0,0,.5), 0 2px 5px rgba(0,0,0,.45), 0 0 0 1px #000, inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.05); }
+  html.note .card { display: flex; }
+  .card-h { position: relative; flex: none; width: 84px; height: 72px; border-radius: 20px; background: #000; overflow: hidden; box-shadow: inset 0 2px 6px #000, 0 1px 0 rgba(255,255,255,.08); }
+  .card-h #head { width: 84px; height: 82px; }
+  .card-b { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .card b { font-size: 16px; line-height: 19px; font-weight: 600; color: var(--hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card small { font-size: 12.5px; line-height: 16px; color: #9d9da6; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .card[data-kind=lost] b { color: var(--amber); }
+  .card[data-kind=delay] b { font-size: 27px; line-height: 29px; font-weight: 300; color: var(--green); font-variant-numeric: tabular-nums; }
+
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01s !important; transition-delay: 0s !important; animation-duration: .01s !important; animation-iteration-count: 1 !important; } }
 </style>
 </head>
@@ -298,6 +312,8 @@
       <div class="pv-top"><button class="back" id="pback" aria-label="Geri"><svg viewBox="0 0 10 16" width="9" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2L2 8l6 6"/></svg>Ayarlar</button></div>
       <div class="pv-body" id="pvb">
         <button class="set" id="swAuto" role="switch"><span class="st"><b>Windows ile başlat</b><small>Pencere açmadan tepside bekler</small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swLive" role="switch"><span class="st"><b>Canlı tepsi simgesi</b><small>Sesle birlikte oynar</small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swNotes" role="switch"><span class="st"><b>Tepsi kartları</b><small>Pencere kapalıyken değişiklikleri gösterir</small></span><span class="slot"><span class="nub"></span></span></button>
         <h2>Gelişmiş</h2>
         <button class="set" id="swOut" role="switch"><span class="st"><b>Windows çıkışını yönet</b><small id="outNote"></small></span><span class="slot"><span class="nub"></span></span></button>
         <button class="set" id="srcRow" aria-expanded="false" aria-controls="srcBox"><span class="st"><b>Ses kaynağı</b><small id="srcNow"></small></span><svg class="chev" viewBox="0 0 8 5" width="11" height="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg></button>
@@ -328,6 +344,10 @@
     <span class="c r on" id="cR" style="--c: var(--orange)"><span id="cRt"></span><i></i></span>
   </button>
 </div>
+<button class="card" id="card" aria-live="polite">
+  <span class="card-h" id="cardH"></span>
+  <span class="card-b" id="cardB"><b id="cardT"></b><small id="cardS"></small></span>
+</button>
 <script>
 /* The head: a smooth dummy head drawn as white line art on black, with WebGL2.
    The surface is a signed distance function, meshed once at start (no model file). Each frame has two passes: the first writes
@@ -514,7 +534,7 @@ const Head3D = (() => {
   void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1.; gl_Position = vec4(p, 0., 1.); }`;
   const QF = `#version 300 es
   precision highp float; precision highp sampler2D;
-  uniform sampler2D A, B, D; uniform vec2 org; uniform float ss, wide, boxH;
+  uniform sampler2D A, B, D; uniform vec2 org, lim; uniform float ss, wide, boxH;
   uniform vec3 cL, cR, cLine; uniform vec2 earOn, devOn; uniform float env[32]; uniform vec2 gain, ping; uniform float grid, dim;
   out vec4 o;
   float dep(ivec2 q) { return texelFetch(D, q, 0).r; }
@@ -526,7 +546,8 @@ const Head3D = (() => {
     return vec2(l * (s * 1.6 + p * 1.5), l * fall);
   }
   void main() {
-    ivec2 q = ivec2((gl_FragCoord.xy - org) * ss), sz = textureSize(A, 0); int S = int(ss); float inv = 1. / (ss * ss);
+    ivec2 q = ivec2(gl_FragCoord.xy - org) * int(ss), sz = ivec2(lim);   // the textures only grow: beyond lim is an older picture
+    int S = int(ss); float inv = 1. / (ss * ss);
     vec3 cov = vec3(0.), nh = vec3(0.), nd = vec3(0.), lc = vec3(0.); vec2 dist = vec2(0.); float line = 0., left = 0.;   // cov: head, ears, devices
     for (int j = 0; j < S; j++) for (int i = 0; i < S; i++) {
       ivec2 c = q + ivec2(i, j); vec4 A0 = texelFetch(A, c, 0); int p0 = int(A0.a * 8. + .5); float d0 = dep(c); vec3 n0 = A0.rgb * 2. - 1.;
@@ -619,7 +640,7 @@ const Head3D = (() => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(x0, y0, w, h); gl.scissor(x0, y0, w, h); gl.disable(gl.DEPTH_TEST);
         gl.useProgram(P2.p); gl.bindVertexArray(none); const u = P2.u;
         tex.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i([u.A, u.B, u.D][i], i); });
-        gl.uniform2f(u.org, x0, y0); gl.uniform1f(u.ss, ss); gl.uniform1f(u.boxH, v.h * dpr); gl.uniform1f(u.wide, L.line * dpr * 0.62);
+        gl.uniform2f(u.org, x0, y0); gl.uniform2f(u.lim, w * ss, h * ss); gl.uniform1f(u.ss, ss); gl.uniform1f(u.boxH, v.h * dpr); gl.uniform1f(u.wide, L.line * dpr * 0.62);
         gl.uniform3fv(u.cL, hex(L.colL)); gl.uniform3fv(u.cR, hex(L.colR)); gl.uniform3fv(u.cLine, hex(L.colLine));
         gl.uniform2f(u.earOn, L.onL, L.onR); gl.uniform2f(u.devOn, L.okL, L.okR); gl.uniform1fv(u.env, L.env); gl.uniform2f(u.gain, L.gainL, L.gainR); gl.uniform2f(u.ping, L.pingL, L.pingR);
         gl.uniform1f(u.grid, L.grid); gl.uniform1f(u.dim, L.dim); gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -657,7 +678,12 @@ UI -> host: window.ipc.postMessage(<string>). Plain strings, fields separated by
   set:autostart:<0|1>  settings: start with Windows
   set:output:<0|1>     settings: manage the Windows default output
   set:lowlat:<0|1>     settings: low latency for LE Audio
+  set:live:<0|1>       settings: the tray icon moves with the sound
+  set:notes:<0|1>      settings: cards by the tray
   source:<name>    settings: the full name of the output Windows plays into (the name may hold ':')
+  win:gone         the closing animation is over (after leave)
+  note:done        the card by the tray is over
+  note:open        the card was clicked: open the window
   win:drag         start dragging the window
   win:close        close button or Esc (the host hides the window to the tray)
   (dev:L / dev:R are gone: devices are chosen in the setup screen and travel inside profile:save.)
@@ -666,6 +692,10 @@ host -> UI (the host evaluates these calls):
   window.duoear.state(obj)   after `ready` and whenever anything in obj changed
   window.duoear.level(v)     source peak level 0..1, about 60 times a second while the window is visible and DuoEar is on
   window.duoear.openSetup()  the host asks the UI to open the setup screen (tray menu); it does what a click on the profile bar does, and nothing if setup is already open
+  window.duoear.enter(x, y)  the window was just shown: come out of the tray icon, whose middle is at (x, y) in page px
+  window.duoear.leave(x, y)  go back into it, then send win:gone
+  window.duoear.note(n, x, y)  the window was shown small: play the card for what changed, then send note:done. n is one of
+                             { kind: "power", on }, { kind: "profile", name }, { kind: "lost"|"back", ear: "L"|"R", label }, { kind: "tick", on }, { kind: "delay", ms }
   window.duoear.devices(list)  array of { "name": string, "bt": true|false|null, "le": bool, "label": string }: the full output device name, whether the device is
                              Bluetooth with its link up (true), Bluetooth with its link down (false) or not a Bluetooth device (null),
                              whether it is attached over LE Audio,
@@ -681,7 +711,7 @@ state object:
     "error": string|null,
     "profiles": [ { "id": string, "name": string, "left": string|null, "right": string|null } ],
     "profile": string|null,   id of the active profile, null when there is none
-    "settings": { "autostart": bool|null, "output": bool|null, "lowlat": bool|null (null = not on this platform), "source": string,
+    "settings": { "autostart": bool|null, "live": bool, "notes": bool, "output": bool|null, "lowlat": bool|null (null = not on this platform), "source": string,
                   "sources": [ { "name": string, "label": string, "on": bool } ], "version": string },
     "setup": bool }           true = there is no profile yet: the UI opens the setup screen by itself (first launch)
   left / right = the devices in the left / right ear (either may be the Bluetooth one) of the active profile, sink = the output Windows plays into (the audio source).
@@ -1205,7 +1235,7 @@ function setupKey(e) {
 // What concerns the whole program and is set once: a screen of its own behind the gear, next to the power switch. Every change applies at once.
 // The keys stay in reach: a parameter key leads straight back to that parameter, and the test tick helps while choosing the source.
 const pf = { open: false, src: false, key: '' };
-const SW = [['autostart', 'swAuto'], ['output', 'swOut'], ['lowlat', 'swLow']];
+const SW = [['autostart', 'swAuto'], ['live', 'swLive'], ['notes', 'swNotes'], ['output', 'swOut'], ['lowlat', 'swLow']];
 function renderPrefs() {
   const p = ui.prefs, lost = ui.sink.state === 'missing' || ui.sink.state === 'error';
   $('gear').classList.toggle('alert', !pf.open && ui.power && (lost || ui.err != null));
@@ -1260,6 +1290,7 @@ function flat(canvas) {
     } };
   return me;
 }
+const TINY = { x: 42, y: 40, h: 78 };                                              // on the card by the tray
 const T0 = performance.now(), leadY = { L: 60, R: 60 };
 function makeHead() {
   head.tried = true; let c = $('head');
@@ -1276,13 +1307,13 @@ function drawHead(now) {
   const h = head.gl; if (!h) return;
   const dt = Math.min(0.05, Math.max(0.001, (now - head.at) / 1000)); head.at = now;
   head.t = clamp(head.t + (su.open ? 1 : -1) * dt / 0.5, 0, 1); const t = ease(head.t);
-  const v = h.view, L = h.look; v.x = mix(MAIN.x, BIG.x + Math.sin(head.yaw) * 13, t); v.y = mix(MAIN.y, BIG.y, t); v.h = mix(MAIN.h, BIG.h, t);
+  const v = h.view, L = h.look, tiny = card.on; v.x = mix(MAIN.x, BIG.x + Math.sin(head.yaw) * 13, t); v.y = mix(MAIN.y, BIG.y, t); v.h = mix(MAIN.h, BIG.h, t); if (tiny) Object.assign(v, TINY);
   // pose: a spring towards the ear in view; a drag turns it freely and it comes back a little later
-  const see = su.open ? drag.over || su.ear : ui.mode === 'sol' ? 'L' : ui.mode === 'sag' ? 'R' : null, amt = su.open ? TURN : 0.62;
+  const see = tiny ? card.ear : su.open ? drag.over || su.ear : ui.mode === 'sol' ? 'L' : ui.mode === 'sag' ? 'R' : null, amt = su.open || tiny ? TURN : 0.62;
   let goal = su.open && su.introHold ? Math.PI : see === 'L' ? amt : see === 'R' ? -amt : 0, gp = 0.06;
   if (!ui.power && !su.open) goal = 0;
   if (su.open && !see && !su.introHold) goal += Math.sin(now / 2600) * 0.1;
-  const age = (now - ui.bootAt) / 1000; if (ui.power && age < 0.15 && !su.open) { head.yaw = -1.7; head.vy = 0; }   // start-up: it turns its back to us
+  const age = (now - ui.bootAt) / 1000; if (ui.power && age < 0.15 && !su.open && !tiny) { head.yaw = -1.7; head.vy = 0; }   // start-up: it turns its back to us
   if (!head.grab) {
     if (now < head.free) { head.yaw += head.vy * dt; head.vy *= Math.exp(-dt * 2.6); }
     else {
@@ -1301,8 +1332,8 @@ function drawHead(now) {
   L.left = l; L.right = r; const blink = 0.35 + 0.35 * Math.sin(now / 260); L.okL = okL ? 1 : su.open ? 0 : blink; L.okR = okR ? 1 : su.open ? 0 : blink;
   for (const k of ['L', 'R']) head.on[k] += (((see && see !== k) ? 0.35 : 1) - head.on[k]) * Math.min(1, dt * 10);
   L.onL = head.on.L; L.onR = head.on.R;
-  const boot = pf.open ? 0 : ui.power ? clamp((age - 0.1) / 0.5, 0, 1) : 0.2; head.dim += (mix(boot, 1, t) - head.dim) * Math.min(1, dt * 12); L.dim = head.dim;
-  L.line = mix(0.95, 1.1, t); L.grid = mix(0.026, 0.055, t);
+  const boot = tiny ? (card.dim ? 0.3 : 1) : pf.open ? 0 : ui.power ? clamp((age - 0.1) / 0.5, 0, 1) : 0.2; head.dim += (mix(boot, 1, t) - head.dim) * Math.min(1, dt * 12); L.dim = head.dim;
+  L.line = tiny ? 0.8 : mix(0.95, 1.1, t); L.grid = tiny ? 0 : mix(0.026, 0.055, t);
   // sound runs over the surface; still while the test tick is on, because then the user listens
   const mono = ui.mode === 'mod' && !ui.stereo && !su.open, quiet = !ui.power || (ui.tick && ui.mode === 'gec') || su.open;
   L.colL = mono ? COL.mod : COL.sol; L.colR = mono ? COL.mod : COL.sag;
@@ -1310,7 +1341,7 @@ function drawHead(now) {
   let sound = 0; if (L.gainL || L.gainR) for (let i = 0; i < 32; i++) { L.env[i] = env(i * 13); sound = Math.max(sound, L.env[i]); } else L.env.fill(0);
   L.pingL = pingAt(now, head.ping.L); L.pingR = pingAt(now, head.ping.R);
   if (now - head.drawn < 13 && !head.grab) return;                              // 60 pictures a second are enough, whatever the screen does
-  const key = [v.x, v.y, v.h, v.yaw * 60, v.pitch * 60, L.okL * 9, L.okR * 9, L.onL * 30, L.onR * 30, L.dim * 60].map((n) => n.toFixed(1)).join() + l + r + mono + devicePixelRatio;
+  const key = [tiny, v.x, v.y, v.h, v.yaw * 60, v.pitch * 60, L.okL * 9, L.okR * 9, L.onL * 30, L.onR * 30, L.dim * 60].map((n) => (+n).toFixed(1)).join() + l + r + mono + devicePixelRatio;
   if (key !== head.key || sound > 0.004 || head.wet || L.pingL || L.pingR) { h.draw(); head.drawn = now; head.key = key; head.wet = sound > 0.004 || L.pingL > 0 || L.pingR > 0; }   // nothing moved: keep the picture
   if (su.open || head.t > 0) leads(h, t);
   if (su.introHold !== head.hold) { head.hold = su.introHold; $('sv').classList.toggle('hold', su.introHold); }
@@ -1515,12 +1546,66 @@ let raf = 0, still = false;
 const schedule = () => { if (!raf && !document.hidden) raf = requestAnimationFrame(frame); };
 function frame(now) {
   raf = 0; NOW = now; if (document.hidden) return;
-  if (ui.power || su.open || head.t > 0 || !still) { sample(now); if (!su.open && !pf.open) { drawRing(now); } drawOled(now); still = !ui.power && !su.open && head.t === 0; }
+  if (card.on) sample(now);
+  else if (ui.power || su.open || head.t > 0 || !still) { sample(now); if (!su.open && !pf.open) { drawRing(now); } drawOled(now); still = !ui.power && !su.open && head.t === 0; }
   drawHead(now); schedule();
 }
 document.addEventListener('visibilitychange', () => { refAt = 0; still = false; head.at = performance.now(); schedule(); });
 sync(); schedule();
 window.addEventListener('load', () => { send('ready'); send('devices'); });
+
+// ---------- out of the tray and back ----------
+// The window opens out of the tray icon with a spring and returns into it. (x, y): the icon's middle in page px, usually just below the page.
+const SOFT_SPRING = 'linear(0, 0.041, 0.136, 0.256, 0.382, 0.501, 0.608, 0.7, 0.776, 0.838, 0.886, 0.922, 0.949, 0.969, 0.983, 0.992, 0.998, 1.002, 1.004, 1.005, 1.005, 1.005, 1.004, 1.004, 1.003, 1.002, 1.002, 1.001, 1)';
+const SPRING = 'linear(0, 0.053, 0.179, 0.338, 0.504, 0.656, 0.785, 0.888, 0.963, 1.014, 1.045, 1.06, 1.063, 1.059, 1.051, 1.041, 1.03, 1.021, 1.013, 1.006, 1.002, 0.999, 0.997, 0.996, 0.996, 0.996, 0.997, 0.997, 1)';   // the small card may bounce a little more
+let moving = null;
+function fly(el, x, y, out, ms, done, easing = SPRING) {
+  if (moving) { moving.onfinish = null; moving.cancel(); }
+  const r = el.getBoundingClientRect(); el.style.transformOrigin = `${x - r.left}px ${y - r.top}px`;
+  const away = { transform: 'scale(.32)', opacity: 0 }, here = { transform: 'none', opacity: 1 };
+  moving = out ? el.animate([here, away], { duration: ms, easing: 'cubic-bezier(.5, 0, .9, .5)', fill: 'forwards' })
+    : el.animate([{ ...away }, { opacity: 1, offset: 0.22 }, here], { duration: ms, easing });
+  moving.onfinish = () => { const m = moving; moving = null; if (done) done(); m.cancel(); };
+}
+function enter(x, y) { endNote(); document.documentElement.classList.remove('away'); fly(app, x, y, false, 520, null, SOFT_SPRING); if (ui.power && !su.open) head.vy += 5; }
+function leave(x, y) { if (pf.open) closePrefs(); fly(app, x, y, true, 190, () => { document.documentElement.classList.add('away'); send('win:gone'); }); }
+
+// ---------- the card by the tray ----------
+// While the window is closed the host shows it small and hands over what changed: { kind, ... } (see `note` in the protocol). The card stays a
+// moment, longer under the pointer, and a click opens DuoEar.
+const card = { on: false, ear: null, until: 0, timer: 0, over: false, x: 0, y: 0, dim: false };
+const NOTE = {
+  power: (n) => (n.on ? ['DuoEar açık', 'Ses iki kulağına birden gidiyor'] : ['DuoEar kapalı', 'Ses normal çalıyor']),
+  profile: (n) => [n.name, 'Profil değişti'],
+  lost: (n) => [`${EAR_TR[n.ear]} kulak koptu`, n.label],
+  back: (n) => [`${EAR_TR[n.ear]} kulak bağlandı`, n.label],
+  tick: (n) => (n.on ? ['Test tıkı açık', 'Tek tık duyana kadar ayarla'] : ['Test tıkı kapalı', `Gecikme ${ui.d} ms`]),
+  delay: (n) => [`${n.ms} ms`, n.ms === 0 ? 'Bekleme yok' : n.ms > 0 ? 'Sağ kulak bekliyor' : 'Sol kulak bekliyor'],
+};
+function note(n, x, y) {
+  const f = NOTE[n && n.kind]; if (!f) { send('note:done'); return; }
+  const [title, sub] = f(n), fresh = !card.on, el = $('card');
+  card.on = true; card.x = x; card.y = y; card.ear = n.ear || null; card.dim = n.kind === 'power' && !n.on;
+  document.documentElement.classList.add('note'); el.dataset.kind = n.kind; el.classList.toggle('left', n.ear === 'L');
+  $('cardT').textContent = title; $('cardS').textContent = sub;
+  if (n.kind === 'back') head.ping[n.ear] = performance.now() + 260;
+  if (n.kind === 'power' && n.on) head.ping.L = head.ping.R = performance.now() + 260;
+  if (fresh) { $('cardH').appendChild($('head')); head.key = ''; if (card.ear) { head.yaw = 0; head.vy = 0; } fly(el, x, y, false, 560); }
+  else if (n.kind !== 'delay') { const t = $('cardB'); t.getAnimations().forEach((a) => a.cancel()); t.animate([{ opacity: 0, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2, .8, .3, 1)' }); }
+  stay(n.kind === 'delay' ? 1500 : n.kind === 'lost' ? 4500 : 2600);
+}
+function stay(ms) { clearTimeout(card.timer); card.timer = setTimeout(() => { if (card.over) stay(700); else dropNote(); }, ms); }
+function dropNote() { clearTimeout(card.timer); if (card.on) fly($('card'), card.x, card.y, true, 190, () => { endNote(); send('note:done'); }); }
+function endNote() {
+  if (!card.on) return;
+  clearTimeout(card.timer); card.on = card.over = false; card.ear = null; card.dim = false;
+  document.documentElement.classList.remove('note'); $('oled').after($('head')); head.key = ''; still = false;
+}
+$('card').addEventListener('pointerenter', () => { card.over = true; });
+$('card').addEventListener('pointerleave', () => { card.over = false; stay(700); });
+$('card').addEventListener('click', () => { clearTimeout(card.timer); fly($('card'), card.x, card.y, true, 120, () => { document.documentElement.classList.add('away'); endNote(); send('note:open'); }); });
+if (window.ipc) document.documentElement.classList.add('away');                 // in the program the page waits for the host's word to come out
+Object.assign(window.duoear, { enter, leave, note });
 // ================= PREVIEW: only when opened in a normal browser (no window.ipc). Fake host + synthetic level. =================
 // URL parameters: le=1 (the hearing aid plays over LE Audio) or le=unset (and its delay was never set), first=1 (no profile yet: setup opens after the boot animation), setup=1 (open straight into setup),
 // power, offset, stereo, tick, locked, left / right / sink (force that ear's state, e.g. left=missing), error=1, quiet=1.
@@ -1540,7 +1625,7 @@ if (!window.ipc) {
   const fake = {
     power: q.get('power') !== '0', busy: false, offset: first ? 0 : offset, volL: 100, volR: 100,
     stereo: q.get('stereo') === '1', tick: q.get('tick') === '1' && q.get('power') !== '0', locked: q.get('locked') === '1',
-    devs: DEV.map((d) => ({ ...d })), watching: false, prefs: { autostart: true, output: true, lowlat: true, version: '0.1.0', sources: [{ name: SINK.name, label: SINK.label, on: true }, { name: 'Monitör (HDMI)', label: 'Monitör', on: false }, { name: 'Hoparlör (USB Audio)', label: 'USB Audio', on: false }] },   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
+    devs: DEV.map((d) => ({ ...d })), watching: false, prefs: { autostart: true, live: true, notes: true, output: true, lowlat: true, version: '0.1.0', sources: [{ name: SINK.name, label: SINK.label, on: true }, { name: 'Monitör (HDMI)', label: 'Monitör', on: false }, { name: 'Hoparlör (USB Audio)', label: 'USB Audio', on: false }] },   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
     profiles: first ? [] : [
       { id: 'p1', name: 'Ev', left: DEV[0].name, right: DEV[1].name, offset, volL: 100, volR: 100, stereo: false },
       { id: 'p2', name: 'Salon', left: DEV[0].name, right: DEV[2].name, offset: 40, volL: 100, volR: 100, stereo: false },
