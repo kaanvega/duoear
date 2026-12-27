@@ -61,3 +61,7 @@ They work while the window is closed. Hold `Ctrl+Alt+Shift` and press:
 ## Status
 
 Early, with one user so far. Bug reports are welcome in [Issues](https://github.com/kaanvega/duoear/issues). Please include the output of `duoear-cli --list`.
+
+## License
+
+[MIT](LICENSE)

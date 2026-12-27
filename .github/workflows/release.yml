@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item target/release/duoear.exe, target/release/duoear-cli.exe, README.md, README.tr.md dist
+          Copy-Item target/release/duoear.exe, target/release/duoear-cli.exe, README.md, README.tr.md, LICENSE dist
           Compress-Archive dist/* "duoear-$env:GITHUB_REF_NAME-windows-x64.zip"
       - name: Draft release
         shell: pwsh

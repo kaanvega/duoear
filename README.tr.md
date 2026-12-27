@@ -59,3 +59,7 @@ Pencere kapalıyken de çalışır. `Ctrl+Alt+Shift` basılıyken:
 ## Durum
 
 Erken aşamada, şimdilik bir kişi kullanıyor. Hataları [Issues](https://github.com/kaanvega/duoear/issues) bölümüne yazabilirsin. `duoear-cli --list` çıktısını da ekle.
+
+## Lisans
+
+[MIT](LICENSE)
