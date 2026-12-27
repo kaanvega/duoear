@@ -672,6 +672,7 @@ UI -> host: window.ipc.postMessage(<string>). Plain strings, fields separated by
                    a Bluetooth link going up or down), through window.duoear.devices([...]). The host never lists the audio source device.
                    The UI sends it when the setup screen opens.
   devices:off      stop sending it. The UI sends it when the setup screen closes (saved or cancelled).
+  busy:<0|1>       1 = the setup screen is open, with edits not yet saved: the page must not be thrown away; 0 = it is closed
   profile:save:<json>
                    {"profiles":[{"id":string|null,"name":string,"left":string|null,"right":string|null}, ...],"active":<index into that array>}
                    The whole edited list (the host replaces its list with it; id null = a new profile, a missing id = a deleted one) and which of them
@@ -699,7 +700,7 @@ UI -> host: window.ipc.postMessage(<string>). Plain strings, fields separated by
 
 host -> UI (the host evaluates these calls):
   window.duoear.state(obj)   after `ready` and whenever anything in obj changed
-  window.duoear.level(v)     source peak level 0..1, about 60 times a second while the window is visible and DuoEar is on
+  window.duoear.level(v)     source peak level 0..1, about 60 times a second while the window is visible and DuoEar is on; in silence one final 0 is enough
   window.duoear.openSetup()  the host asks the UI to open the setup screen (tray menu); it does what a click on the profile bar does, and nothing if setup is already open
   window.duoear.enter(x, y)  the window was just shown: come out of the tray icon, whose middle is at (x, y) in page px
   window.duoear.leave(x, y)  go back into it, then send win:gone
@@ -1177,7 +1178,7 @@ function openSetup(o = {}) {
   su.guide = !complete(cur()); su.ear = su.guide ? emptyEar(cur()) : null;
   su.hi = 0; syncHi();
   su.introHold = su.first;
-  send('devices');
+  send('busy:1'); send('devices');
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();      // the profile bar that was clicked is about to disappear
   if (o.instant) { app.classList.add('notrans'); head.t = 1; }
   app.classList.add('big', 'setup');
@@ -1188,7 +1189,7 @@ function openSetup(o = {}) {
 function closeSetup() {
   if (!su.open) return;
   endDrag(); su.open = false; su.editing = false; su.introHold = false; clearTimeout(introTimer);
-  send('devices:off');
+  send('devices:off'); send('busy:0');
   const a = document.activeElement; if (a && a.closest && a.closest('.sv, #skeys')) a.blur();
   app.classList.remove('big', 'setup');
   sync();
