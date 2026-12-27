@@ -39,6 +39,8 @@ pub struct Profile {
     /// Name needle of the right ear (output A). Empty means "no device".
     pub right: String,
     pub offset_ms: i32,
+    /// Delay while the pair runs over LE Audio; None until calibrated.
+    pub offset_le_ms: Option<i32>,
     pub mono: bool,
     pub vol_left: i32,
     pub vol_right: i32,
@@ -53,6 +55,7 @@ impl Profile {
             left: left.into(),
             right: right.into(),
             offset_ms: 0,
+            offset_le_ms: None,
             mono: true,
             vol_left: 100,
             vol_right: 100,
@@ -62,7 +65,10 @@ impl Profile {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+    /// Delay for classic (and wired or unknown) outputs.
     pub offset_ms: i32,
+    /// Delay while an LE Audio output plays; None until calibrated.
+    pub offset_le_ms: Option<i32>,
     pub mono: bool,
     pub vol: [i32; 2],
     /// Name needle of the sink (capture) device.
@@ -73,6 +79,8 @@ pub struct Settings {
     pub b: String,
     /// Windows only: make the sink the default output while the session runs.
     pub manage_default_device: bool,
+    /// Windows only: play LE Audio outputs on a low-latency game audio stream.
+    pub le_low_latency: bool,
     /// Tray GUI: the session was switched on when the program last ran, so it
     /// starts on again. The console front end ignores it but keeps it.
     pub enabled: bool,
@@ -90,12 +98,14 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             offset_ms: 0,
+            offset_le_ms: None,
             mono: true,
             vol: [100, 100],
             src: DEFAULT_SRC.into(),
             a: DEFAULT_A.into(),
             b: DEFAULT_B.into(),
             manage_default_device: false,
+            le_low_latency: true,
             enabled: true,
             locked: false,
             profiles: Vec::new(),
@@ -177,6 +187,7 @@ impl Settings {
             left: self.b.clone(),
             right: self.a.clone(),
             offset_ms: self.offset_ms,
+            offset_le_ms: self.offset_le_ms,
             mono: self.mono,
             vol_left: self.vol[1],
             vol_right: self.vol[0],
@@ -195,6 +206,7 @@ impl Settings {
     pub fn copy_active_to_live(&mut self) {
         let Some(p) = self.active().cloned() else { return };
         self.offset_ms = p.offset_ms;
+        self.offset_le_ms = p.offset_le_ms;
         self.mono = p.mono;
         self.vol = [p.vol_right, p.vol_left];
         self.a = p.right;
@@ -212,12 +224,33 @@ impl Settings {
         true
     }
 
-    /// Copies the live delay, channel mode and volumes into the active profile.
+    /// The delay that is in effect, given whether LE Audio plays
+    /// (`Ctl::le_active`).
+    pub fn effective_offset(&self, le_active: bool) -> i32 {
+        match self.offset_le_ms {
+            Some(le) if le_active => le,
+            _ => self.offset_ms,
+        }
+    }
+
+    /// Changes the delay that is in effect, here and in the active profile. The
+    /// other transport's value is left alone.
+    pub fn set_offset(&mut self, ms: i32, le_active: bool) {
+        if le_active {
+            self.offset_le_ms = Some(ms);
+        } else {
+            self.offset_ms = ms;
+        }
+        self.sync_active_calibration();
+    }
+
+    /// Copies the live delays, channel mode and volumes into the active profile.
     pub fn sync_active_calibration(&mut self) {
-        let (offset_ms, mono, vol) = (self.offset_ms, self.mono, self.vol);
+        let (offset_ms, offset_le_ms, mono, vol) = (self.offset_ms, self.offset_le_ms, self.mono, self.vol);
         let Some(id) = self.active_profile.clone() else { return };
         if let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
             p.offset_ms = offset_ms;
+            p.offset_le_ms = offset_le_ms;
             p.mono = mono;
             p.vol_left = vol[1];
             p.vol_right = vol[0];
@@ -280,6 +313,7 @@ impl Settings {
                         "left" => p.left = value.into(),
                         "right" => p.right = value.into(),
                         "offset_ms" => p.offset_ms = value.parse().unwrap_or(p.offset_ms),
+                        "offset_le_ms" => p.offset_le_ms = value.parse().ok().or(p.offset_le_ms),
                         "vol_left" => p.vol_left = value.parse().unwrap_or(p.vol_left),
                         "vol_right" => p.vol_right = value.parse().unwrap_or(p.vol_right),
                         "mono" => p.mono = value.parse().unwrap_or(p.mono),
@@ -287,6 +321,7 @@ impl Settings {
                     }
                 }
                 "offset_ms" => s.offset_ms = value.parse().unwrap_or(s.offset_ms),
+                "offset_le_ms" => s.offset_le_ms = value.parse().ok().or(s.offset_le_ms),
                 "mono" => s.mono = value.parse().unwrap_or(s.mono),
                 "vol_a" => s.vol[0] = value.parse().unwrap_or(s.vol[0]),
                 "vol_b" => s.vol[1] = value.parse().unwrap_or(s.vol[1]),
@@ -298,6 +333,7 @@ impl Settings {
                 "manage_default_device" => {
                     s.manage_default_device = value.parse().unwrap_or(s.manage_default_device)
                 }
+                "le_low_latency" => s.le_low_latency = value.parse().unwrap_or(s.le_low_latency),
                 "enabled" => s.enabled = value.parse().unwrap_or(s.enabled),
                 "locked" => s.locked = value.parse().unwrap_or(s.locked),
                 _ => {}
@@ -321,7 +357,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         let mut text = format!(
-            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nenabled={}\nlocked={}\n",
+            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nle_low_latency={}\nenabled={}\nlocked={}\n",
             self.offset_ms,
             self.mono,
             self.vol[0],
@@ -330,9 +366,13 @@ impl Settings {
             one_line(&self.a),
             one_line(&self.b),
             self.manage_default_device,
+            self.le_low_latency,
             self.enabled,
             self.locked,
         );
+        if let Some(le) = self.offset_le_ms {
+            text.push_str(&format!("offset_le_ms={le}\n"));
+        }
         if let Some(id) = &self.active_profile {
             text.push_str(&format!("active_profile={}\n", one_line(id)));
         }
@@ -348,6 +388,9 @@ impl Settings {
                 p.vol_right,
                 p.mono,
             ));
+            if let Some(le) = p.offset_le_ms {
+                text.push_str(&format!("profile.{id}.offset_le_ms={le}\n"));
+            }
         }
         text
     }
@@ -359,10 +402,15 @@ impl Settings {
         s
     }
 
-    /// Copies the live calibration (offset, mono, volumes) from `ctl`, leaving
-    /// the device choices alone. The active profile follows.
+    /// Copies the live calibration (delays, mono, volumes) from `ctl`, leaving
+    /// the device choices alone. The active profile follows. A `ctl` without an
+    /// LE Audio delay does not erase a stored one.
     pub fn update_from_ctl(&mut self, ctl: &Ctl) {
         self.offset_ms = ctl.offset_ms.load(Relaxed);
+        let le = ctl.offset_le_ms.load(Relaxed);
+        if le != Ctl::NO_LE_OFFSET {
+            self.offset_le_ms = Some(le);
+        }
         self.mono = ctl.mono.load(Relaxed);
         self.vol = [ctl.vol[0].load(Relaxed), ctl.vol[1].load(Relaxed)];
         self.sync_active_calibration();
@@ -370,6 +418,8 @@ impl Settings {
 
     pub fn apply(&self, ctl: &Ctl) {
         ctl.offset_ms.store(self.offset_ms.clamp(-1000, 1000), Relaxed);
+        let le = self.offset_le_ms.map_or(Ctl::NO_LE_OFFSET, |ms| ms.clamp(-1000, 1000));
+        ctl.offset_le_ms.store(le, Relaxed);
         ctl.mono.store(self.mono, Relaxed);
         ctl.vol[0].store(self.vol[0].clamp(0, 200), Relaxed);
         ctl.vol[1].store(self.vol[1].clamp(0, 200), Relaxed);
@@ -400,6 +450,8 @@ mod tests {
             a: "EarPods = USB".into(), // '=' inside a value must survive
             b: "Phonak".into(),
             manage_default_device: true,
+            le_low_latency: false,
+            offset_le_ms: Some(-25),
             enabled: false,
             locked: true,
             ..Settings::default()
@@ -425,6 +477,8 @@ mod tests {
         assert!(!s.manage_default_device);
         assert!(s.enabled, "a file without the key means enabled");
         assert!(!s.locked, "a file without the key means unlocked");
+        assert_eq!(s.offset_le_ms, None);
+        assert!(s.le_low_latency, "a file without the key means on");
     }
 
     #[test]
@@ -664,6 +718,67 @@ device_b=Phonak
         s.sync_active_devices();
         assert_eq!((s.profiles[1].right.as_str(), s.profiles[1].left.as_str()), ("Wired", "Aid"));
         assert_eq!(s.profiles[0].left, "Phonak");
+    }
+
+    #[test]
+    fn the_le_delay_is_written_only_when_set_and_damaged_values_are_ignored() {
+        assert!(!two_profiles().to_text().contains("offset_le_ms"));
+        assert_eq!(Settings::parse("offset_le_ms=abc").offset_le_ms, None);
+        assert_eq!(Settings::parse("offset_le_ms=30").offset_le_ms, Some(30));
+        assert_eq!(Settings::parse("profile.p1.offset_le_ms=x").profiles[0].offset_le_ms, None);
+        assert!(!Settings::parse("le_low_latency=false").le_low_latency);
+        assert!(Settings::parse("le_low_latency=maybe").le_low_latency);
+
+        let mut s = two_profiles();
+        s.set_offset(30, true);
+        let text = s.to_text();
+        assert!(text.contains("offset_le_ms=30\n"));
+        assert!(text.contains("profile.p2.offset_le_ms=30\n"));
+        assert!(!text.contains("profile.p1.offset_le_ms"));
+        assert_eq!(Settings::parse(&text), s);
+    }
+
+    #[test]
+    fn each_transport_keeps_its_own_delay() {
+        let mut s = two_profiles();
+        assert_eq!((s.effective_offset(false), s.effective_offset(true)), (-40, -40), "LE not calibrated yet");
+        s.set_offset(25, true);
+        assert_eq!((s.offset_ms, s.offset_le_ms), (-40, Some(25)));
+        assert_eq!((s.effective_offset(false), s.effective_offset(true)), (-40, 25));
+        s.set_offset(-35, false);
+        assert_eq!((s.offset_ms, s.offset_le_ms), (-35, Some(25)));
+        assert_eq!((s.profiles[1].offset_ms, s.profiles[1].offset_le_ms), (-35, Some(25)));
+        assert_eq!((s.profiles[0].offset_ms, s.profiles[0].offset_le_ms), (195, None), "p1 is untouched");
+    }
+
+    #[test]
+    fn the_le_delay_follows_the_profile_and_migration() {
+        let mut s = two_profiles();
+        s.set_offset(25, true);
+        assert!(s.activate("p1"));
+        assert_eq!(s.offset_le_ms, None, "p1 has none");
+        assert!(s.activate("p2"));
+        assert_eq!(s.offset_le_ms, Some(25));
+        let old = Settings::from_file_text(Some("offset_ms=185\noffset_le_ms=45\n"), Settings::default());
+        assert_eq!((old.profiles[0].offset_ms, old.profiles[0].offset_le_ms), (185, Some(45)));
+    }
+
+    #[test]
+    fn the_le_delay_travels_through_the_controls_without_touching_classic() {
+        let ctl = Ctl::default();
+        let mut s = two_profiles();
+        s.apply(&ctl);
+        assert_eq!(ctl.offset_le_ms.load(Relaxed), Ctl::NO_LE_OFFSET);
+        ctl.le_active.store(true, Relaxed);
+        ctl.set_effective_offset_ms(35);
+        s.update_from_ctl(&ctl);
+        assert_eq!((s.profiles[1].offset_ms, s.profiles[1].offset_le_ms), (-40, Some(35)));
+        // Controls that never had an LE delay do not erase the stored one.
+        s.update_from_ctl(&Ctl::default());
+        assert_eq!(s.offset_le_ms, Some(35));
+        s.offset_le_ms = Some(5000);
+        s.apply(&ctl);
+        assert_eq!(ctl.offset_le_ms.load(Relaxed), 1000);
     }
 
     #[test]

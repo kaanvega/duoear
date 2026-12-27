@@ -19,7 +19,14 @@ const MAX_ADJ: f64 = 0.005;
 /// Index 0 = output A (wired, right ear), 1 = output B (Bluetooth, left ear).
 pub struct Ctl {
     /// Positive: A waits this many ms. Negative: B waits.
+    /// This is the delay for classic (and unknown) outputs.
     pub offset_ms: AtomicI32,
+    /// The delay while an LE Audio output plays, or [`Ctl::NO_LE_OFFSET`] when
+    /// none was calibrated (then `offset_ms` applies there too).
+    pub offset_le_ms: AtomicI32,
+    /// Either playing output is LE Audio. Set by the audio thread, so the delay
+    /// switches with no front end running.
+    pub le_active: AtomicBool,
     pub mono: AtomicBool,
     pub tick: AtomicBool,
     pub vol: [AtomicI32; 2],
@@ -47,6 +54,8 @@ impl Default for Ctl {
     fn default() -> Self {
         Self {
             offset_ms: AtomicI32::new(0),
+            offset_le_ms: AtomicI32::new(Ctl::NO_LE_OFFSET),
+            le_active: AtomicBool::new(false),
             mono: AtomicBool::new(true),
             tick: AtomicBool::new(false),
             vol: [AtomicI32::new(100), AtomicI32::new(100)],
@@ -62,6 +71,29 @@ impl Default for Ctl {
 }
 
 impl Ctl {
+    /// `offset_le_ms` value for "not calibrated".
+    pub const NO_LE_OFFSET: i32 = i32::MIN;
+
+    /// The delay in effect right now.
+    pub fn effective_offset_ms(&self) -> i32 {
+        let le = self.offset_le_ms.load(Relaxed);
+        if self.le_active.load(Relaxed) && le != Self::NO_LE_OFFSET {
+            le
+        } else {
+            self.offset_ms.load(Relaxed)
+        }
+    }
+
+    /// Changes the delay in effect: the LE Audio one while LE Audio plays, else
+    /// the classic one. The other value is left alone.
+    pub fn set_effective_offset_ms(&self, ms: i32) {
+        if self.le_active.load(Relaxed) {
+            self.offset_le_ms.store(ms, Relaxed);
+        } else {
+            self.offset_ms.store(ms, Relaxed);
+        }
+    }
+
     /// Marks output `idx` (0 = A, 1 = B) as playing or not playing.
     pub fn set_active(&self, idx: usize, active: bool) {
         if idx == 0 {
@@ -156,7 +188,7 @@ impl Reader {
         let frames = out.len() / self.channels;
         let delay = delay_ms(
             self.idx,
-            ctl.offset_ms.load(Relaxed),
+            ctl.effective_offset_ms(),
             ctl.a_active.load(Relaxed),
             ctl.b_active.load(Relaxed),
         );
@@ -255,6 +287,35 @@ mod tests {
         ctl.note_source_peak(&[3.0, f32::NAN]);
         assert_eq!(ctl.src_peak.swap(0, Relaxed), 1000, "clipped input is limited to 1000");
         assert_eq!(peak_milli(&[f32::NAN]), 0);
+    }
+
+    #[test]
+    fn the_le_delay_applies_only_while_le_plays_and_is_calibrated() {
+        let ctl = Ctl::default();
+        ctl.offset_ms.store(180, Relaxed);
+        assert_eq!(ctl.effective_offset_ms(), 180);
+        ctl.le_active.store(true, Relaxed);
+        assert_eq!(ctl.effective_offset_ms(), 180, "not calibrated: the classic value");
+        ctl.set_effective_offset_ms(40);
+        assert_eq!(ctl.effective_offset_ms(), 40);
+        assert_eq!(ctl.offset_ms.load(Relaxed), 180, "classic is untouched");
+        ctl.le_active.store(false, Relaxed);
+        assert_eq!(ctl.effective_offset_ms(), 180);
+        ctl.set_effective_offset_ms(190);
+        assert_eq!((ctl.offset_ms.load(Relaxed), ctl.offset_le_ms.load(Relaxed)), (190, 40));
+    }
+
+    #[test]
+    fn reader_waits_for_the_le_delay_while_le_plays() {
+        let ctl = Ctl::default();
+        ctl.offset_le_ms.store(100, Relaxed);
+        ctl.le_active.store(true, Relaxed);
+        let q = queue_with(3000);
+        let mut r = Reader::new(0, 48000, 48000, 2);
+        let mut out = vec![1.0f32; 960];
+        r.fill(&mut out, &q, &ctl);
+        assert!(out.iter().all(|s| *s == 0.0), "100 ms are not buffered yet");
+        assert_eq!(q.lock().unwrap().len(), 3000);
     }
 
     #[test]

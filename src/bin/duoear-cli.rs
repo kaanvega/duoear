@@ -8,7 +8,8 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use crossterm::terminal;
 use duoear::session::describe_devices;
 use duoear::settings;
-use duoear::{Ctl, Session, SessionConfig, Status};
+use duoear::transport::{render_transports, transport_of};
+use duoear::{Ctl, Session, SessionConfig, Status, Transport};
 use std::io::Write;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
@@ -21,16 +22,19 @@ struct Args {
     seconds: Option<u64>,
     tick: bool,
     manage_default: Option<bool>,
+    /// Testing: the low-latency LE Audio stream on both outputs.
+    game_stream: bool,
 }
 
 fn parse_args() -> Result<Args> {
-    let mut args = Args { list: false, src: None, a: None, b: None, seconds: None, tick: false, manage_default: None };
+    let mut args = Args { list: false, src: None, a: None, b: None, seconds: None, tick: false, manage_default: None, game_stream: false };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| anyhow!("{name} bir değer ister"));
         match arg.as_str() {
             "--list" => args.list = true,
             "--tick" => args.tick = true,
+            "--game-stream" => args.game_stream = true,
             "--manage-default" => args.manage_default = Some(true),
             "--no-manage-default" => args.manage_default = Some(false),
             "--src" => args.src = Some(value("--src")?),
@@ -50,8 +54,16 @@ fn main() -> Result<()> {
         let (outs, ins) = describe_devices()?;
         println!("Çıkış cihazları:");
         let paired = duoear::bluetooth::paired_devices();
+        let transports = render_transports();
         for (name, line) in outs {
-            match duoear::bluetooth::link_state(&name, &paired) {
+            let transport = transport_of(&transports, &name);
+            let line = match transport {
+                Some(t) => format!("{line}  {t}"),
+                None => line,
+            };
+            // The classic link state says nothing about an LE Audio output.
+            let link = duoear::bluetooth::link_state(&name, &paired).filter(|_| transport != Some(Transport::LeAudio));
+            match link {
                 Some(true) => println!("  {line}  Bluetooth: bağlı"),
                 Some(false) => println!("  {line}  Bluetooth: bağlı değil"),
                 None => println!("  {line}"),
@@ -86,6 +98,7 @@ fn main() -> Result<()> {
     if let Some(m) = args.manage_default {
         config.manage_default_device = m;
     }
+    config.force_game_stream = args.game_stream;
 
     let session = Session::start(config);
     let ctl = session.ctl();
@@ -116,7 +129,13 @@ fn main() -> Result<()> {
 fn print_devices(status: &Status, eol: &str) {
     let line = |label: &str, d: &duoear::DeviceStatus| {
         let name = d.name.as_deref().unwrap_or(&d.needle);
-        print!("{label}: {name} ({}){eol}", d.state);
+        print!("{label}: {name} ({})", d.state);
+        match &d.game_stream {
+            Some(Ok(us)) => print!(" [düşük gecikmeli akış, {:.1} ms]", *us as f64 / 1000.0),
+            Some(Err(e)) => print!(" [düşük gecikmeli akış açılamadı: {e}]"),
+            None => {}
+        }
+        print!("{eol}");
     };
     line("Yutak   ", &status.sink);
     line("A kablo ", &status.a);
@@ -170,8 +189,8 @@ fn ui_loop(session: &Session, shown: &mut Status, seconds: Option<u64>) -> Resul
 /// Returns false when the user asked to quit.
 fn handle_key(ctl: &Ctl, code: KeyCode) -> bool {
     let nudge = |d: i32| {
-        let v = (ctl.offset_ms.load(Relaxed) + d).clamp(-1000, 1000);
-        ctl.offset_ms.store(v, Relaxed);
+        let v = (ctl.effective_offset_ms() + d).clamp(-1000, 1000);
+        ctl.set_effective_offset_ms(v);
     };
     let vol = |i: usize, d: i32| {
         let v = (ctl.vol[i].load(Relaxed) + d).clamp(0, 200);
@@ -200,8 +219,9 @@ fn handle_key(ctl: &Ctl, code: KeyCode) -> bool {
 
 fn print_status(ctl: &Ctl, same_line: bool) -> Result<()> {
     let mut line = format!(
-        "gecikme {:+5} ms | {} | tık {} | ses A {:3}% B {:3}%",
-        ctl.offset_ms.load(Relaxed),
+        "gecikme {:+5} ms{} | {} | tık {} | ses A {:3}% B {:3}%",
+        ctl.effective_offset_ms(),
+        if ctl.le_active.load(Relaxed) { " (LE)" } else { "" },
         if ctl.mono.load(Relaxed) { "mono  " } else { "stereo" },
         if ctl.tick.load(Relaxed) { "açık  " } else { "kapalı" },
         ctl.vol[0].load(Relaxed),
