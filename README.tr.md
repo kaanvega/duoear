@@ -5,22 +5,39 @@
 [English](README.md) &nbsp;·&nbsp; [Teknik ayrıntılar (İngilizce)](docs/details.md)
 
 <p align="center">
-  <img src="docs/tr/main.png" width="48%" alt="DuoEar ana penceresi: 180 ms gecikme, arkadan görünen ve iki kulağından ses yayılan bir kafa, büyük bir kadran ve altı yuvarlak tuş">
-  <img src="docs/tr/setup.png" width="48%" alt="DuoEar kurulum ekranı: sol kulağındaki işitme cihazını gösteren çizgi kafa, altında L ve R düğmeli cihaz listesi">
+  <img src="docs/tr/main.gif" width="420" alt="DuoEar çalışırken: kadran 0'dan 180 ms'ye dönüyor, kilit tuşu bir ışık turuyla kapanıyor, kanal tuşu stereoya geçiyor ve sol kulağın sesi açılıyor">
 </p>
 
-<p align="center"><img src="docs/tr/card.png" width="320" alt="Tepsinin üstünde küçük bir kart: sol kulağın bağlantısı koptu"></p>
+<p align="center">
+  <a href="https://github.com/kaanvega/duoear/releases/latest"><b>Windows 11 için indir</b></a>
+</p>
 
 Bir kulağında işitme cihazı varsa ve öbürüyle iyi duyuyorsan Windows seni seçim yapmaya zorlar: ses ya cihaza gider ya kulaklığa. İkisine birden çaldığında da Bluetooth geç kalır ve her şeyi iki kez duyarsın. DuoEar ikisine birden çalar, kablolu tarafı da Bluetooth yetişene kadar bekletir.
 
+## Cihazı kulağına sürükle
+
+<p align="center">
+  <img src="docs/tr/setup.gif" width="420" alt="Kurulum: işitme cihazı çizili kafanın sol kulağına, EarPods sağ kulağına sürükleniyor, kafa her kulağa dönüyor ve Kaydet yanıyor">
+</p>
+
+DuoEar ilk açılışta her kulağında ne olduğunu sorar. Profiller cihazları, gecikmeleri ve ses düzeyleriyle birlikte hatırlar.
+
+## Olan biteni haber verir
+
+<p align="center">
+  <img src="docs/tr/card.gif" width="360" alt="Tepsinin üstünde küçük bir kart: sol kulak kopuyor, yeniden bağlanıyor ve gecikme 200 ms oluyor">
+</p>
+
+DuoEar sistem tepsisinde yaşar. Pencere kapalıyken bir şey değişirse küçük bir kart çıkıp haber verir ve kendiliğinden gider. Simge sesle birlikte oynar, kopan işitme cihazını sarı halkayla gösterir.
+
 ## Neler yapar
 
-- **Sistem tepsisinde yaşar.** Simgeye tıklayınca açılır, yeniden tıklayınca kapanır. Görev çubuğunda yer tutmaz.
-- **Olan biteni haber verir.** Simge sesle birlikte oynar, kopan işitme cihazını sarı halkayla gösterir. Pencere kapalıyken bir şey değişirse küçük bir kart çıkıp haber verir ve kendiliğinden gider.
 - **Gecikmeyi kulağınla ayarlarsın.** Test tıkını aç, iki tık tek tık olana kadar kadranı çevir.
-- **Cihazlarını hatırlar.** Her profil iki kulağın cihazını, gecikmesini ve ses düzeylerini saklar.
+- **Bütün ayarlar bir bakışta görünür.** Her tuşun çevresindeki ışık onun değeridir: gecikme, iki kulağın sesi, mono ya da stereo.
 - **Bağlantı kopunca durmaz.** İşitme cihazı koparsa kulaklık gecikmesiz çalmaya devam eder, cihaz dönünce yeniden eşitlenir.
-- **Klasik Bluetooth ile LE Audio'yu ayırt eder.** İkisinin gecikmesi ayrı tutulur, LE Audio düşük gecikmeli çalınır. Bu bölüm yeni, LE Audio destekli bir cihazla henüz denenmedi.
+- **Kendisi az gecikme ekler.** Güvenlik tamponu bilgisayarına göre 6 ile 20 ms arasında kalır, ses kesilirse kendiliğinden büyür.
+- **Web videolarını da eşitleyebilir.** İsteğe bağlı [tarayıcı eklentisi](extensions/lip-sync/README.md) görüntüyü sese uyacak kadar bekletir. Deneysel.
+- **Klasik Bluetooth ile LE Audio'yu ayırt eder.** İkisinin gecikmesi ayrı tutulur. LE Audio gerçek bir cihazla henüz denenmedi.
 - **Her şeyi yerine koyar.** Açıkken Windows'un ses çıkışını değiştirir, kapatınca eskisini geri verir.
 
 ## Gerekenler
@@ -33,7 +50,7 @@ macOS için derleniyor ama gerçek bir Mac'te henüz kullanılmadı.
 
 ## Başlarken
 
-Zip dosyasını [Releases](https://github.com/kaanvega/duoear/releases) sayfasından indir, kendi klasörüne çıkar ve `duoear.exe` dosyasını çalıştır. Program henüz imzalı değil, bu yüzden Windows ilk açılışta uyarabilir. İstersen [kendin de derleyebilirsin](docs/details.md#building).
+Zip dosyasını [Releases](https://github.com/kaanvega/duoear/releases/latest) sayfasından indir, kendi klasörüne çıkar ve `duoear.exe` dosyasını çalıştır. Program henüz imzalı değil, bu yüzden Windows ilk açılışta uyarabilir. İstersen [kendin de derleyebilirsin](docs/details.md#building).
 
 1. İki cihazı da bağla, DuoEar'ı başlat. İlk açılışta her kulağında ne olduğunu sorar: cihazı kafanın o yanına sürükle ya da yanındaki **L** veya **R** düğmesine bas.
 2. Tık tuşuna bas. Her kulakta saniyede bir tık duyarsın.
@@ -55,7 +72,8 @@ Pencere kapalıyken de çalışır. `Ctrl+Alt+Shift` basılıyken:
 
 ## Bilmen gerekenler
 
-- Videolarda ses, Bluetooth bağlantın kadar geç gelir. DuoEar iki kulağını eşitler ama Bluetooth'u hızlandıramaz, dudaklar biraz kayabilir.
+- Videolarda ses, Bluetooth bağlantın kadar geç gelir. DuoEar iki kulağını eşitler ama Bluetooth'u hızlandıramaz, dudaklar biraz kayabilir. Tarayıcıda bunu [video eklentisi](extensions/lip-sync/README.md) telafi edebilir.
+- Ses kesilirse ayarlardan **Düşük gecikmeli ses akışı**'nı kapat.
 - Bir program işitme cihazının mikrofonunu açarsa klasik Bluetooth telefon kalitesine düşer. Başka bir mikrofon seç.
 - DuoEar tıbbi bir cihaz değildir ve işitme cihazının ayarlarını değiştirmez.
 

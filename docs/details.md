@@ -14,7 +14,9 @@ Windows audio ──> sink output ──loopback──> DuoEar ──┬── d
 3. Bluetooth is late, so the wired side is held back by the delay you set. If the wired side is the late one, use a negative delay.
 4. Two devices never run at exactly the same speed. DuoEar follows the drift by changing playback speed by at most 0.5 %.
 
-DuoEar's own buffer adds 20 ms. The rest of the delay belongs to the Bluetooth link.
+DuoEar's own safety buffer adds between 6 and 20 ms; the rest of the delay belongs to the Bluetooth link. Its size follows the period at which the sink delivers audio. A dropout makes it 2 ms larger, and 30 seconds without one make it 1 ms smaller again. Both ears share one buffer size, so a change never shifts them against each other. On the PC we measured, `Realtek Digital Output` ran at 10 ms and the buffer settled at 13.5 ms.
+
+This needs the **Low latency audio stream** setting, which is on by default. With it, DuoEar opens the outputs and the sink with the shortest period Windows offers and falls back to normal streams, and to a fixed 20 ms, where that is refused. If you hear dropouts, turn it off.
 
 ## Bluetooth: classic and LE Audio
 
@@ -24,11 +26,10 @@ Windows uses either classic Bluetooth or LE Audio for a device, never both at on
 |---|---|---|
 | Lost link | Windows keeps the output open and the sound goes nowhere, so DuoEar asks the Bluetooth API about once a second | Windows closes the output itself |
 | Delay | Its own calibrated value | Its own calibrated value |
-| Stream type | Normal shared stream | Game stream with the shortest period Windows offers, falling back to a normal stream |
 
 Each profile remembers one delay per link type. Until you calibrate LE Audio, the classic value is used. It will most likely be too long, so the display asks you to set the delay again.
 
-**Status:** LE Audio support is covered by unit tests only. It has not been tried with an LE Audio device yet. Microsoft documents that game audio gets a low latency link and media playback gets a high reliability one. That a game stream from DuoEar triggers the first is our reading of that document, not something we measured. If it causes dropouts, turn it off in the settings (the gear next to the power switch).
+**Status:** LE Audio support is covered by unit tests only. It has not been tried with an LE Audio device yet. Microsoft documents that game audio gets a low latency link and media playback gets a high reliability one. That a game stream from DuoEar triggers the first is our reading of that document, not something we measured. If it causes dropouts, turn off **Low latency audio stream** in the settings (the gear next to the power switch).
 
 ### What your PC needs for LE Audio
 
@@ -56,6 +57,15 @@ While DuoEar is on, it makes the sink the default output for the Console and Mul
 
 You can turn this off, or choose another sink, in the settings (the gear next to the power switch).
 
+## Video lip-sync bridge
+
+Sound reaches your ears later than the picture reaches your eyes. DuoEar can tell a browser extension by how much, and the extension holds web video back to match. See [extensions/lip-sync](../extensions/lip-sync/README.md) for how to install it.
+
+- It is off until you turn on **Video lip-sync bridge** in the settings.
+- While on, DuoEar answers `GET http://127.0.0.1:41920/status` with a small JSON object: on or off, the delay, the buffer and the name of the profile. Only programs on the same PC can reach it.
+- It sends no CORS header and refuses requests that do not name `127.0.0.1` or `localhost`, so a website cannot read it.
+- The delay it reports is your delay plus the buffer, and 0 while DuoEar is off or one ear is missing.
+
 ## Program options
 
 `duoear.exe` (tray app):
@@ -74,7 +84,7 @@ You can turn this off, or choose another sink, in the settings (the gear next to
 | `--list` | List devices, their format and their connection type |
 | `--src`, `--a`, `--b` | Choose sink, wired and Bluetooth device by part of the name (not saved) |
 | `--manage-default`, `--no-manage-default` | Turn default output handling on or off (off by default here) |
-| `--game-stream` | Use the low latency stream on both outputs, for testing |
+| `--game-stream` | Use the low latency stream whatever the setting says |
 | `--tick` | Start with the test tick on |
 | `--seconds N` | Quit after N seconds |
 
@@ -90,7 +100,8 @@ Console keys: `Left/Right` ±5 ms, `Down/Up` ±1 ms, `T` tick, `M` mono/stereo, 
 | `mono`, `vol_a`, `vol_b` | Channel mode, wired and Bluetooth volume |
 | `device_src`, `device_a`, `device_b` | Parts of the device names. An empty `device_b` means no Bluetooth device |
 | `manage_default_device`, `enabled`, `locked` | Default output handling, on/off, delay lock |
-| `le_low_latency` | Low latency stream for LE Audio outputs |
+| `le_low_latency` | Low latency audio stream, for every output (the name is from when it was LE Audio only) |
+| `lip_sync_bridge` | Local bridge for the browser extension, off by default |
 | `tray_live`, `tray_notes` | Moving tray icon, cards by the tray |
 | `language` | `auto` (the language of Windows), `en` or `tr` |
 | `active_profile`, `profile.<id>.*` | Saved profiles, at most eight |
