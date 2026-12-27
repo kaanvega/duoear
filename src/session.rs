@@ -105,6 +105,13 @@ pub struct Status {
     pub default_device_error: Option<String>,
 }
 
+impl Status {
+    /// Either ear plays over LE Audio, so the LE Audio delay is the one in effect.
+    pub fn le_active(&self) -> bool {
+        [&self.a, &self.b].iter().any(|d| d.state == DeviceState::Playing && d.transport == Some(Transport::LeAudio))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionConfig {
     /// Name needles (case-insensitive substrings) of the sink, A (wired) and B (Bluetooth).
@@ -557,11 +564,9 @@ impl Worker {
                 .or_else(|| self.out[idx].as_ref().filter(|o| o.name == n).and_then(|o| o.transport))
         });
         // A Bluetooth output whose link is down (twice in a row) counts as absent.
-        // Not for LE Audio: a dual-mode device streaming over it can show its
-        // classic link as down, and Windows drops a lost LE endpoint itself.
         let link = resolved_name
             .as_deref()
-            .filter(|_| transport != Some(Transport::LeAudio))
+            .filter(|_| transport::uses_classic_link(transport))
             .and_then(|n| bluetooth::link_state(n, paired));
         let link_down = bluetooth::confirmed_down(&mut self.link_was_down[idx], link);
         let sink_rate = self.sink.as_ref().map(|s| s.src_rate);

@@ -2,8 +2,9 @@
 //! receives) kept apart from the window code so they can be unit tested.
 
 use duoear::bluetooth::{link_state, PairedDevice};
+use duoear::transport::{transport_of, uses_classic_link};
 use duoear::settings::{default_profile_name, MAX_PROFILES, MAX_PROFILE_NAME};
-use duoear::{DeviceState, DeviceStatus, Profile, Settings, Status};
+use duoear::{DeviceState, DeviceStatus, Profile, Settings, Status, Transport};
 use serde_json::{json, Value};
 
 /// Delay range offered by the GUI, in ms. Symmetric: positive delays the right
@@ -206,6 +207,7 @@ fn device_json(needle: &str, status: Option<&DeviceStatus>) -> Value {
         "label": short_label(name.unwrap_or(needle)),
         "name": name,
         "state": device_state_word(needle, status),
+        "le": status.is_some_and(|d| d.transport == Some(Transport::LeAudio)),
     })
 }
 
@@ -221,21 +223,33 @@ pub struct PickerDevice {
     /// `Some(true)`: Bluetooth with its link up, `Some(false)`: Bluetooth with
     /// its link down, `None`: not a Bluetooth device.
     pub bt: Option<bool>,
+    /// Attached over Bluetooth LE Audio.
+    pub le: bool,
     pub label: String,
 }
 
 /// The list for `window.duoear.devices`: every output but the sink's, with the
-/// Bluetooth link state and the short label.
-pub fn picker_entries(devices: &[String], paired: &[PairedDevice], src_needle: &str) -> Vec<PickerDevice> {
+/// Bluetooth link state and the short label. Where the classic link says nothing
+/// (see [`uses_classic_link`]) a listed output counts as connected.
+pub fn picker_entries(
+    devices: &[String],
+    paired: &[PairedDevice],
+    transports: &[(String, Transport)],
+    src_needle: &str,
+) -> Vec<PickerDevice> {
     picker_devices(devices, src_needle)
         .into_iter()
-        .map(|name| PickerDevice { bt: link_state(&name, paired), label: short_label(&name), name })
+        .map(|name| {
+            let transport = transport_of(transports, &name);
+            let bt = if uses_classic_link(transport) { link_state(&name, paired) } else { Some(true) };
+            PickerDevice { bt, le: transport == Some(Transport::LeAudio), label: short_label(&name), name }
+        })
         .collect()
 }
 
 /// The JSON text of a device list.
 pub fn picker_json(entries: &[PickerDevice]) -> String {
-    let list: Vec<Value> = entries.iter().map(|d| json!({ "name": d.name, "bt": d.bt, "label": d.label })).collect();
+    let list: Vec<Value> = entries.iter().map(|d| json!({ "name": d.name, "bt": d.bt, "le": d.le, "label": d.label })).collect();
     Value::Array(list).to_string()
 }
 
@@ -272,7 +286,9 @@ fn profile_device(stored: &str, devices: Option<&[String]>) -> Option<String> {
 /// The object `window.duoear.state(...)` receives. `left` is output B (the
 /// hearing aid, `settings.b`, `vol[1]`, `status.b`), `right` is output A (the
 /// wired headphone, `settings.a`, `vol[0]`, `status.a`). `devices` is the
-/// current output device list, if it has been read.
+/// current output device list, if it has been read. `offset` is the delay in
+/// effect; `leUnset` says it is borrowed from classic Bluetooth because LE Audio
+/// plays without a delay of its own yet.
 pub fn state_json(settings: &Settings, busy: bool, tick: bool, status: Option<&Status>, devices: Option<&[String]>) -> Value {
     let profiles: Vec<Value> = settings
         .profiles
@@ -286,10 +302,12 @@ pub fn state_json(settings: &Settings, busy: bool, tick: bool, status: Option<&S
             })
         })
         .collect();
+    let le = status.is_some_and(Status::le_active);
     json!({
         "power": settings.enabled,
         "busy": busy,
-        "offset": settings.offset_ms,
+        "offset": settings.effective_offset(le),
+        "leUnset": le && settings.offset_le_ms.is_none(),
         "volL": settings.vol[IDX_LEFT],
         "volR": settings.vol[IDX_RIGHT],
         "stereo": !settings.mono,
@@ -443,6 +461,7 @@ pub const ID_QUIT: &str = "quit";
 pub const ID_REFRESH: &str = "refresh";
 pub const ID_AUTOSTART: &str = "autostart";
 pub const ID_MANAGE_DEFAULT: &str = "manage_default";
+pub const ID_LE_LOW_LATENCY: &str = "le_low_latency";
 /// "Kurulum…": show the window and open the setup screen.
 pub const ID_SETUP: &str = "setup";
 /// Prefix of the profile items: `profile:<profile id>`.
@@ -548,6 +567,7 @@ pub enum MenuAction {
     RefreshDevices,
     ToggleAutostart,
     ToggleManageDefault,
+    ToggleLeLowLatency,
     /// Show the window and open the setup screen.
     Setup,
     /// Activate the profile with this id.
@@ -568,6 +588,7 @@ pub fn parse_menu_id(id: &str) -> Option<MenuAction> {
         ID_REFRESH => return Some(MenuAction::RefreshDevices),
         ID_AUTOSTART => return Some(MenuAction::ToggleAutostart),
         ID_MANAGE_DEFAULT => return Some(MenuAction::ToggleManageDefault),
+        ID_LE_LOW_LATENCY => return Some(MenuAction::ToggleLeLowLatency),
         ID_SETUP => return Some(MenuAction::Setup),
         _ => {}
     }
@@ -714,6 +735,43 @@ mod tests {
         assert_eq!(parse_command("offset:99999999999999"), Some(Command::Offset(500)));
         assert_eq!(parse_command("vol:L:250"), Some(Command::Vol { idx: 1, percent: 200 }));
         assert_eq!(parse_command("vol:R:-4"), Some(Command::Vol { idx: 0, percent: 0 }));
+    }
+
+    #[test]
+    fn the_page_gets_the_delay_in_effect_and_a_hint_while_le_has_none() {
+        let mut b = status("Aid", DeviceState::Playing);
+        b.transport = Some(Transport::LeAudio);
+        let mut st = Status {
+            sink: status("Sink", DeviceState::Playing),
+            a: status("Wired", DeviceState::Playing),
+            b,
+            default_device_managed: false,
+            default_device_error: None,
+        };
+        let mut s = Settings { offset_ms: 180, ..settings() };
+        let v = state_json(&s, false, false, Some(&st), None);
+        assert_eq!((&v["offset"], &v["leUnset"], &v["left"]["le"]), (&json!(180), &json!(true), &json!(true)));
+        s.set_offset(40, true);
+        let v = state_json(&s, false, false, Some(&st), None);
+        assert_eq!((&v["offset"], &v["leUnset"]), (&json!(40), &json!(false)));
+        // Back on classic Bluetooth, or not playing: the classic delay again.
+        st.b.transport = Some(Transport::Classic);
+        let v = state_json(&s, false, false, Some(&st), None);
+        assert_eq!((&v["offset"], &v["leUnset"], &v["left"]["le"]), (&json!(180), &json!(false), &json!(false)));
+        st.b = DeviceStatus { transport: Some(Transport::LeAudio), ..status("Aid", DeviceState::Missing) };
+        assert_eq!(state_json(&s, false, false, Some(&st), None)["offset"], json!(180));
+    }
+
+    #[test]
+    fn an_le_audio_output_is_listed_as_connected_whatever_the_classic_link_says() {
+        let name = "Kulaklık (Aid)".to_string();
+        let paired = [PairedDevice { name: "Aid".into(), connected: false }];
+        let list = |t: &[(String, Transport)]| picker_entries(std::slice::from_ref(&name), &paired, t, "Sink");
+        let le = &list(&[(name.clone(), Transport::LeAudio)])[0];
+        assert_eq!((le.bt, le.le), (Some(true), true));
+        let classic = &list(&[(name.clone(), Transport::Classic)])[0];
+        assert_eq!((classic.bt, classic.le), (Some(false), false));
+        assert_eq!(list(&[])[0].bt, Some(false));
     }
 
     #[test]
@@ -946,6 +1004,7 @@ mod tests {
         assert_eq!(parse_menu_id("refresh"), Some(MenuAction::RefreshDevices));
         assert_eq!(parse_menu_id("autostart"), Some(MenuAction::ToggleAutostart));
         assert_eq!(parse_menu_id("manage_default"), Some(MenuAction::ToggleManageDefault));
+        assert_eq!(parse_menu_id("le_low_latency"), Some(MenuAction::ToggleLeLowLatency));
         assert_eq!(parse_menu_id("setup"), Some(MenuAction::Setup));
     }
 
@@ -1166,8 +1225,8 @@ mod tests {
             "Hoparlör (JBL Flip 4)",
             "Hoparlör (Steam Streaming Speakers)",
         ]);
-        let list = picker_entries(&devices, &paired, "Steam");
-        let want = |name: &str, bt: Option<bool>, label: &str| PickerDevice { name: name.into(), bt, label: label.into() };
+        let list = picker_entries(&devices, &paired, &[], "Steam");
+        let want = |name: &str, bt: Option<bool>, label: &str| PickerDevice { name: name.into(), bt, le: false, label: label.into() };
         assert_eq!(
             list,
             vec![
@@ -1178,11 +1237,11 @@ mod tests {
             "the sink is not listed"
         );
         let json: Value = serde_json::from_str(&picker_json(&list)).unwrap();
-        assert_eq!(json[1], json!({ "name": "Kulaklık (EarPods)", "bt": null, "label": "EarPods" }));
+        assert_eq!(json[1], json!({ "name": "Kulaklık (EarPods)", "bt": null, "le": false, "label": "EarPods" }));
         assert_eq!(json[2]["bt"], false);
         // A link going down changes the list, which is what makes the host push it again.
         let down = vec![PairedDevice { name: "L-Phonak işitme cihazı".into(), connected: false }];
-        assert_ne!(picker_entries(&devices, &down, "Steam"), list);
+        assert_ne!(picker_entries(&devices, &down, &[], "Steam"), list);
     }
 
     #[test]

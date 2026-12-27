@@ -26,9 +26,9 @@ Windows uses either classic Bluetooth or LE Audio for a device, never both at on
 | Delay | Its own calibrated value | Its own calibrated value |
 | Stream type | Normal shared stream | Game stream with the shortest period Windows offers, falling back to a normal stream |
 
-Each profile remembers one delay per link type. Until you calibrate LE Audio, the classic value is used, and it will most likely be too long.
+Each profile remembers one delay per link type. Until you calibrate LE Audio, the classic value is used. It will most likely be too long, so the display asks you to set the delay again.
 
-**Status:** LE Audio support is covered by unit tests only. It has not been tried with an LE Audio device yet. Microsoft documents that game audio gets a low latency link and media playback gets a high reliability one. That a game stream from DuoEar triggers the first is our reading of that document, not something we measured. If it causes dropouts, set `le_low_latency=false`.
+**Status:** LE Audio support is covered by unit tests only. It has not been tried with an LE Audio device yet. Microsoft documents that game audio gets a low latency link and media playback gets a high reliability one. That a game stream from DuoEar triggers the first is our reading of that document, not something we measured. If it causes dropouts, turn it off in the tray menu under **Ayarlar**.
 
 ### What your PC needs for LE Audio
 

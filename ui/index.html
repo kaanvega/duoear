@@ -616,15 +616,16 @@ host -> UI (the host evaluates these calls):
   window.duoear.state(obj)   after `ready` and whenever anything in obj changed
   window.duoear.level(v)     source peak level 0..1, about 60 times a second while the window is visible and DuoEar is on
   window.duoear.openSetup()  the host asks the UI to open the setup screen (tray menu); it does what a click on the profile bar does, and nothing if setup is already open
-  window.duoear.devices(list)  array of { "name": string, "bt": true|false|null, "label": string }: the full output device name, whether the device is
+  window.duoear.devices(list)  array of { "name": string, "bt": true|false|null, "le": bool, "label": string }: the full output device name, whether the device is
                              Bluetooth with its link up (true), Bluetooth with its link down (false) or not a Bluetooth device (null),
+                             whether it is attached over LE Audio,
                              and its short display name made by the host ("Phonak", "EarPods", "JBL Flip 4"; the setup screen's head tags show it in capitals;
                              a missing or empty label falls back to the text inside the name's outer parentheses, or the whole name).
                              Sent after `devices` and again whenever the list or a Bluetooth link state changes, until `devices:off`.
 
 state object:
-  { "power": bool, "busy": bool, "offset": int (-500..500), "volL": int, "volR": int, "stereo": bool, "tick": bool, "locked": bool,
-    "left":  { "label": string, "name": string|null, "state": "playing"|"missing"|"error"|"unused"|"idle" },
+  { "power": bool, "busy": bool, "offset": int (-500..500), "leUnset": bool, "volL": int, "volR": int, "stereo": bool, "tick": bool, "locked": bool,
+    "left":  { "label": string, "name": string|null, "state": "playing"|"missing"|"error"|"unused"|"idle", "le": bool },
     "right": { "label": string, "name": string|null, "state": same },
     "sink":  { "label": string, "name": string|null, "state": same },
     "error": string|null,
@@ -632,6 +633,8 @@ state object:
     "profile": string|null,   id of the active profile, null when there is none
     "setup": bool }           true = there is no profile yet: the UI opens the setup screen by itself (first launch)
   left / right = the devices in the left / right ear (either may be the Bluetooth one) of the active profile, sink = the output Windows plays into (the audio source).
+  "offset" is the delay in effect: LE Audio has its own. "leUnset" = LE Audio plays but its delay was never set, so the classic one is used.
+  "le" = the device plays over Bluetooth LE Audio.
   "idle" = not running (off or still starting): show it as normal, never as a fault.
   "label" is a short display name made by the host such as "Phonak" or "EarPods".
   "name" is the resolved full device name, or null when unknown.
@@ -680,6 +683,7 @@ function apply(s, force) {
   if (ok('locked') && s.locked != null) ui.locked = !!s.locked;
   if (ok('tick') && s.tick != null) ui.tick = !!s.tick;
   if (s.busy != null) ui.busy = !!s.busy;
+  if (ok('offset') && s.leUnset != null) ui.leUnset = !!s.leUnset;
   if (s.left) ui.left = s.left;
   if (s.right) ui.right = s.right;
   if (s.sink) ui.sink = s.sink;
@@ -702,7 +706,7 @@ window.duoear = {
   level(v) { lvl.v = Math.max(0, +v || 0); lvl.t = performance.now(); },
   openSetup() { openSetup(); },                                   // the host (tray menu) asks for the setup screen; no effect when it is already open
   devices(list) {
-    ui.devs = Array.isArray(list) ? list.map((d) => (typeof d === 'string' ? { name: d, bt: null, label: '' } : { name: String(d.name), bt: d.bt == null ? null : !!d.bt, label: d.label == null ? '' : String(d.label).trim() })) : [];
+    ui.devs = Array.isArray(list) ? list.map((d) => (typeof d === 'string' ? { name: d, bt: null, le: false, label: '' } : { name: String(d.name), bt: d.bt == null ? null : !!d.bt, le: !!d.le, label: d.label == null ? '' : String(d.label).trim() })) : [];
     for (const d of ui.devs) if (d.bt != null) ui.btKnown[d.name] = true;
     refresh();                                                    // the setup list and head follow the device list while setup is open
   },
@@ -892,7 +896,7 @@ function delProfile() {
 
 // ----- device list -----
 function buildRows() {
-  const rows = (ui.devs || []).map((d) => ({ name: d.name, bt: d.bt, gone: false })), p = cur();
+  const rows = (ui.devs || []).map((d) => ({ name: d.name, bt: d.bt, le: d.le, gone: false })), p = cur();
   for (const n of [p.left, p.right]) if (n != null && !rows.some((r) => r.name === n)) rows.push({ name: n, bt: null, gone: true });   // unplugged but still in the profile
   return rows;
 }
@@ -909,7 +913,7 @@ function renderList() {
     t.appendChild(mk('div', 'rn', pt.main));
     if (pt.pre) bits.push(document.createTextNode(pt.pre));
     if (r.gone) bits.push(mk('b', '', 'BAĞLI DEĞİL'));
-    else if (r.bt === true) bits.push(document.createTextNode('BLUETOOTH'));
+    else if (r.bt === true) bits.push(document.createTextNode(r.le ? 'BLUETOOTH LE AUDIO' : 'BLUETOOTH'));
     else if (r.bt === false) bits.push(mk('b', '', 'BLUETOOTH · BAĞLI DEĞİL'));
     bits.forEach((b, k) => { if (k) sub.appendChild(document.createTextNode(' · ')); sub.appendChild(b); });
     if (bits.length) t.appendChild(sub);
@@ -1320,6 +1324,7 @@ function drawOled(now) {
     if (fault) { og.globalAlpha = A * (0.5 + 0.5 * (0.5 + 0.5 * Math.sin(now / 260))); text(fault, 16, 122, 7.5, '#ffb020'); og.globalAlpha = A; }
     else if (lock) text(now - ui.nopeAt < 900 ? 'KİLİTLİ · AÇMAK İÇİN KİLİT TUŞU' : 'KİLİTLİ', 16, 122, 7.5, now - ui.nopeAt < 900 ? '#ececf0' : dim);
     else if (quiet) text('TEK TIK DUYANA KADAR ÇEVİR', 16, 122, 7.5, dim);
+    else if (ui.leUnset) text('LE AUDIO · GECİKMEYİ YENİDEN AYARLA', 16, 122, 7.5, '#ffb020');
     else text(d === 0 ? 'BEKLEME YOK' : d > 0 ? 'SAĞ KULAK BEKLİYOR' : 'SOL KULAK BEKLİYOR', 16, 122, 7.5, dim);
     text('L', 16, 139.6, 7, COL.sol); text('R', 16, 153.6, 7, COL.sag);
     trace(30, 172, 137, 5, lock ? COL.mod : COL.sol, lAbs || quiet ? 0 : lv, A * (lAbs ? 0.4 : 1));   // both traces show the same history, lined up
@@ -1333,7 +1338,7 @@ function drawOled(now) {
     const L = m === 'sol', v = L ? ui.vl : ui.vr, own = L ? ui.left : ui.right, off = isAbs(own), e = env(0) * Math.min(1.3, v / 100);
     const xr = num(String(v), 16.5, 58, 46, c, 2.1, 7);
     og.globalAlpha = A * 0.78; text('%', xr + 9, 104, 11, c, 'left', 500); og.globalAlpha = A;
-    text(`${lbl(own.label)} · ${off ? WORD[own.state] : L === aidL ? 'BLUETOOTH' : 'KABLOLU'}`, 16, 122, 7.5, off ? '#ffb020' : dim);
+    text(`${lbl(own.label)} · ${off ? WORD[own.state] : own.le ? 'LE AUDIO' : L === aidL ? 'BLUETOOTH' : 'KABLOLU'}`, 16, 122, 7.5, off ? '#ffb020' : dim);
     trace(16, 172, 144, 9, c, off ? 0 : v / 100, A);
     const n = clamp(Math.round(v / 40), 0, 5);
     head(250, 104, { lc: COL.sol, rc: COL.sag, ll: L ? e : 0, rl: L ? 0 : e, ln: L ? n : 2, rn: L ? 2 : n, dimL: !L, dimR: L, offL: L && off, offR: !L && off, aidL }, A);
@@ -1352,17 +1357,17 @@ function frame(now) { NOW = now; sample(now); drawRing(now); drawOled(now); requ
 sync(); requestAnimationFrame(frame);
 window.addEventListener('load', () => send('ready'));
 // ================= PREVIEW: only when opened in a normal browser (no window.ipc). Fake host + synthetic level. =================
-// URL parameters: first=1 (no profile yet: setup opens after the boot animation), setup=1 (open straight into setup),
+// URL parameters: le=1 (the hearing aid plays over LE Audio) or le=unset (and its delay was never set), first=1 (no profile yet: setup opens after the boot animation), setup=1 (open straight into setup),
 // power, offset, stereo, tick, locked, left / right / sink (force that ear's state, e.g. left=missing), error=1, quiet=1.
 if (!window.ipc) {
   document.documentElement.classList.add('preview');
   const DEV = [
-    { name: 'Kulaklıklar (L-Phonak işitme cihazı)', bt: true, label: 'Phonak' },
+    { name: 'Kulaklıklar (İşitme cihazı)', bt: true, le: new URLSearchParams(location.search).has('le'), label: 'İşitme cihazı' },
     { name: 'Kulaklık (EarPods)', bt: null, label: 'EarPods' },
     { name: 'Hoparlör (JBL Flip 4)', bt: false, label: 'JBL Flip 4' },
-    { name: 'VG27AQE5A (NVIDIA High Definition Audio)', bt: null, label: 'VG27AQE5A' },
+    { name: 'Monitör (HDMI)', bt: null, label: 'Monitör' },
     { name: 'Hoparlör (Steam Streaming Speakers)', bt: null, label: 'Steam Speakers' },
-    { name: 'VG27AQML1A (NVIDIA High Definition Audio)', bt: null, label: 'VG27AQML1A' },
+    { name: 'Hoparlör (USB Audio)', bt: null, label: 'USB Audio' },
   ];
   const SINK = { label: 'Realtek Digital Output', name: 'Realtek Digital Output (Realtek(R) Audio)', state: 'playing' };
   const q = new URLSearchParams(location.search), first = q.get('first') === '1';
@@ -1370,7 +1375,7 @@ if (!window.ipc) {
   const fake = {
     power: q.get('power') !== '0', busy: false, offset: first ? 0 : offset, volL: 100, volR: 100,
     stereo: q.get('stereo') === '1', tick: q.get('tick') === '1' && q.get('power') !== '0', locked: q.get('locked') === '1',
-    devs: DEV.map(({ name, bt, label }) => ({ name, bt, label })), watching: false,   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
+    devs: DEV.map((d) => ({ ...d })), watching: false,   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
     profiles: first ? [] : [
       { id: 'p1', name: 'EV', left: DEV[0].name, right: DEV[1].name, offset, volL: 100, volR: 100, stereo: false },
       { id: 'p2', name: 'SALON', left: DEV[0].name, right: DEV[2].name, offset: 40, volL: 100, volR: 100, stereo: false },
@@ -1384,12 +1389,12 @@ if (!window.ipc) {
   const earOf = (name) => {
     if (name == null) return { label: '', name: null, state: 'unused' };
     const d = fake.devs.find((x) => x.name === name), k = DEV.find((x) => x.name === name);
-    return { label: k ? k.label : inner(name), name, state: !d || d.bt === false ? 'missing' : 'playing' };
+    return { label: k ? k.label : inner(name), name, state: !d || d.bt === false ? 'missing' : 'playing', le: !!(d && d.le) };
   };
   const snapshot = () => {
     const ap = fake.profiles.find((p) => p.id === fake.profile) || null;
     return {
-      power: fake.power, busy: false, offset: fake.offset, volL: fake.volL, volR: fake.volR, stereo: fake.stereo, tick: fake.tick, locked: fake.locked,
+      power: fake.power, busy: false, offset: fake.offset, leUnset: q.get('le') === 'unset', volL: fake.volL, volR: fake.volR, stereo: fake.stereo, tick: fake.tick, locked: fake.locked,
       left: Object.assign(earOf(ap && ap.left), fake.ov.left), right: Object.assign(earOf(ap && ap.right), fake.ov.right), sink: Object.assign({ ...SINK }, fake.ov.sink),
       error: fake.error, profiles: fake.profiles.map(({ id, name, left, right }) => ({ id, name, left, right })), profile: fake.profile, setup: fake.profiles.length === 0,
     };

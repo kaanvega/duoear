@@ -29,6 +29,7 @@ pub struct TrayView {
     /// The stored device needles in [`Role::ALL`] order (right, left, sink).
     pub needles: [String; 3],
     pub manage_default: bool,
+    pub le_low_latency: bool,
     pub autostart: bool,
     /// `(id, name)` of every profile, in list order.
     pub profiles: Vec<(String, String)>,
@@ -56,6 +57,7 @@ pub struct Tray {
     profile_checks: Vec<(CheckMenuItem, bool)>,
     profiles_built_from: Option<ProfilesBuiltFrom>,
     manage_default: CheckMenuItem,
+    le_low_latency: CheckMenuItem,
     /// Only on platforms with an autostart.
     autostart: Option<CheckMenuItem>,
     /// (enabled, tooltip) last pushed to the tray, to avoid redundant updates.
@@ -78,6 +80,13 @@ impl Tray {
             "Windows ses çıkışını otomatik yönet",
             true,
             shared.lock().settings.manage_default_device,
+            None,
+        );
+        let le_low_latency = CheckMenuItem::with_id(
+            model::ID_LE_LOW_LATENCY,
+            "LE Audio'da düşük gecikme",
+            true,
+            shared.lock().settings.le_low_latency,
             None,
         );
         let autostart = autostart::SUPPORTED.then(|| {
@@ -105,6 +114,7 @@ impl Tray {
                 settings.append(item)?;
             }
             settings.append(&manage_default)?;
+            settings.append(&le_low_latency)?;
             menu.append(&settings)?;
 
             let hotkey_list = Submenu::new("Kısayollar", true);
@@ -172,6 +182,10 @@ impl Tray {
                     let now = menu_shared.lock().settings.manage_default_device;
                     menu_shared.set_manage_default(!now);
                 }
+                Some(MenuAction::ToggleLeLowLatency) => {
+                    let now = menu_shared.lock().settings.le_low_latency;
+                    menu_shared.set_le_low_latency(!now);
+                }
                 Some(MenuAction::Setup) => menu_shared.open_setup(),
                 Some(MenuAction::Profile(id)) => menu_shared.activate_profile(&id),
                 Some(MenuAction::Device { role, name }) => menu_shared.choose_device(role, name),
@@ -189,6 +203,7 @@ impl Tray {
             profile_checks: Vec::new(),
             profiles_built_from: None,
             manage_default,
+            le_low_latency,
             autostart,
             last: None,
         }
@@ -218,6 +233,7 @@ impl Tray {
         // whenever the real state did not follow.
         set_check(&self.toggle, view.enabled);
         set_check(&self.manage_default, view.manage_default);
+        set_check(&self.le_low_latency, view.le_low_latency);
         if let Some(item) = &self.autostart {
             set_check(item, view.autostart);
         }

@@ -23,7 +23,7 @@ use crate::state::{Shared, WindowCmd};
 use crate::tray::{Tray, TrayView};
 use crate::Args;
 use duoear::bluetooth::PairedDevice;
-use duoear::Settings;
+use duoear::{Settings, Status, Transport};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -286,8 +286,9 @@ struct App {
     /// When the device list and the Bluetooth links are looked at next.
     next_device_poll: Instant,
     /// What the last device list was built from: the listed devices, the
-    /// Bluetooth links and the sink needle. The list is only rebuilt when these change.
-    picker_from: Option<(Vec<String>, Vec<PairedDevice>, String)>,
+    /// Bluetooth links, the transports and the sink needle. The list is only
+    /// rebuilt when these change.
+    picker_from: Option<(Vec<String>, Vec<PairedDevice>, Vec<(String, Transport)>, String)>,
     /// The device list last pushed to the page.
     last_picker: Option<Vec<PickerDevice>>,
     /// Window shown and not minimised (what `Core::window_visible` mirrors).
@@ -439,22 +440,33 @@ impl App {
             self.shared.refresh_devices();
         }
 
-        let (settings, busy, tick, status, devices, paired, autostart, setup_requested) = {
+        let (settings, busy, tick, status, devices, paired, transports, autostart, setup_requested) = {
             let mut c = self.shared.lock();
             let setup_requested = self.ui_ready && std::mem::take(&mut c.setup_requested);
-            (c.settings.clone(), c.busy, c.tick, c.status.clone(), c.devices.clone(), c.paired.clone(), c.autostart, setup_requested)
+            (
+                c.settings.clone(),
+                c.busy,
+                c.tick,
+                c.status.clone(),
+                c.devices.clone(),
+                c.paired.clone(),
+                c.transports.clone(),
+                c.autostart,
+                setup_requested,
+            )
         };
         self.running = status.is_some();
-        self.push_devices(devices.as_deref(), &paired, &settings.src);
+        self.push_devices(devices.as_deref(), &paired, &transports, &settings.src);
         if let Some(tray) = &mut self.tray {
             tray.sync(&TrayView {
                 enabled: settings.enabled,
-                tooltip: model::tooltip(settings.enabled, settings.offset_ms),
+                tooltip: model::tooltip(settings.enabled, settings.effective_offset(status.as_ref().is_some_and(Status::le_active))),
                 devices: devices.clone(),
                 needles: [settings.a.clone(), settings.b.clone(), settings.src.clone()],
                 profiles: settings.profiles.iter().map(|p| (p.id.clone(), p.name.clone())).collect(),
                 active_profile: settings.active_profile.clone(),
                 manage_default: settings.manage_default_device,
+                le_low_latency: settings.le_low_latency,
                 autostart,
             });
         }
@@ -566,24 +578,31 @@ impl App {
     /// when nothing changed: the list is rebuilt only if the listed devices,
     /// the Bluetooth links or the sink needle changed. Waits while no list has
     /// been read yet.
-    fn push_devices(&mut self, devices: Option<&[String]>, paired: &[PairedDevice], src: &str) {
+    fn push_devices(
+        &mut self,
+        devices: Option<&[String]>,
+        paired: &[PairedDevice],
+        transports: &[(String, Transport)],
+        src: &str,
+    ) {
         if !self.ui_ready || !self.devices_wanted {
             return;
         }
         let Some(devices) = devices else { return };
-        let same_inputs =
-            self.picker_from.as_ref().is_some_and(|(d, p, s)| d.as_slice() == devices && p.as_slice() == paired && s == src);
+        let same_inputs = self.picker_from.as_ref().is_some_and(|(d, p, t, s)| {
+            d.as_slice() == devices && p.as_slice() == paired && t.as_slice() == transports && s == src
+        });
         if same_inputs && !self.force_devices {
             return;
         }
-        let picker = model::picker_entries(devices, paired, src);
+        let picker = model::picker_entries(devices, paired, transports, src);
         if self.force_devices || self.last_picker.as_ref() != Some(&picker) {
             let json = model::picker_json(&picker);
             self.eval(&format!("window.duoear&&window.duoear.devices({json})"));
             self.last_picker = Some(picker);
         }
         self.force_devices = false;
-        self.picker_from = Some((devices.to_vec(), paired.to_vec(), src.to_string()));
+        self.picker_from = Some((devices.to_vec(), paired.to_vec(), transports.to_vec(), src.to_string()));
     }
 
     /// How long the loop may sleep before the pump has to run again.

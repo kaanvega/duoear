@@ -59,6 +59,16 @@ pub struct EndpointFacts {
     pub nodes: Vec<DevNode>,
 }
 
+/// Whether the classic Bluetooth link state says anything about an output with
+/// this transport. Not for LE Audio: a dual-mode device can show its classic
+/// link as down while it streams over LE, and Windows drops a lost LE endpoint
+/// itself. When the kind is unknown it could be LE, and silencing a working
+/// output is worse than missing a lost link. An unanswered lookup (`None`)
+/// leaves the check on, as on every version before transports were known.
+pub fn uses_classic_link(transport: Option<Transport>) -> bool {
+    !matches!(transport, Some(Transport::LeAudio | Transport::Bluetooth))
+}
+
 /// The container id Windows uses for everything built into the computer,
 /// {00000000-0000-0000-FFFF-FFFFFFFFFFFF}.
 const THIS_MACHINE: u128 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -95,13 +105,15 @@ pub fn classify(facts: &EndpointFacts) -> Transport {
         .map(|n| (n.instance_id.to_ascii_lowercase(), n.present))
         .collect();
     if ids.is_empty() {
-        Transport::Wired
-    } else if ids.iter().any(|(id, present)| *present && id.starts_with(A2DP_NODE)) {
-        Transport::Classic
-    } else if ids.iter().any(|(id, _)| id.starts_with("bthle")) {
-        Transport::LeAudio
-    } else {
-        Transport::Bluetooth
+        return Transport::Wired;
+    }
+    let a2dp = ids.iter().any(|(id, present)| *present && id.starts_with(A2DP_NODE));
+    let le = ids.iter().any(|(id, _)| id.starts_with("bthle"));
+    match (a2dp, le) {
+        (true, false) => Transport::Classic,
+        (false, true) => Transport::LeAudio,
+        // Both on one device: nothing says which of the two is in use.
+        _ => Transport::Bluetooth,
     }
 }
 
@@ -339,13 +351,24 @@ mod tests {
     fn a_vendor_enumerator_is_resolved_through_the_container() {
         let classify_with = |nodes| classify(&facts("INTELAUDIO", Some(BOX), nodes));
         // A present A2DP node wins, even next to LE nodes (dual-mode device).
-        assert_eq!(classify_with(vec![node(LE, BOX, true), node(A2DP, BOX, true)]), Transport::Classic);
+        assert_eq!(classify_with(vec![node(A2DP, BOX, true)]), Transport::Classic);
+        assert_eq!(classify_with(vec![node(LE, BOX, true), node(A2DP, BOX, true)]), Transport::Bluetooth, "either one");
         // The same device switched over: the A2DP node is only remembered.
         assert_eq!(classify_with(vec![node(A2DP, BOX, false), node(LE, BOX, true)]), Transport::LeAudio);
         assert_eq!(classify_with(vec![node(LE_SERVICE, BOX, true)]), Transport::LeAudio);
         // Bluetooth, but neither of the two.
         assert_eq!(classify_with(vec![node(AVRCP, BOX, true)]), Transport::Bluetooth);
         assert_eq!(classify_with(vec![node(A2DP, BOX, false)]), Transport::Bluetooth);
+    }
+
+    #[test]
+    fn the_classic_link_only_counts_where_it_cannot_mislead() {
+        for t in [None, Some(Transport::Classic), Some(Transport::HandsFree), Some(Transport::Wired)] {
+            assert!(uses_classic_link(t), "{t:?}");
+        }
+        for t in [Transport::LeAudio, Transport::Bluetooth] {
+            assert!(!uses_classic_link(Some(t)), "{t:?}");
+        }
     }
 
     #[test]

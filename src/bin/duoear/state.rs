@@ -10,7 +10,7 @@ use crate::autostart;
 use crate::log;
 use crate::model::{self, Role};
 use duoear::bluetooth::PairedDevice;
-use duoear::{Session, SessionConfig, Settings, Status};
+use duoear::{Session, SessionConfig, Settings, Status, Transport};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -59,6 +59,8 @@ pub struct Core {
     pub devices_loading: bool,
     /// Bluetooth devices Windows remembers, read together with `devices`.
     pub paired: Vec<PairedDevice>,
+    /// How each output is attached, read together with `devices`.
+    pub transports: Vec<(String, Transport)>,
     /// The tray's "Kurulum…" asked the page to open its setup screen; the pump
     /// does it as soon as the page is ready.
     pub setup_requested: bool,
@@ -90,6 +92,11 @@ impl Core {
         self.mark_dirty();
     }
 
+    /// LE Audio plays right now, so its delay is the one in effect.
+    fn le_active(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.ctl().le_active.load(Relaxed))
+    }
+
     /// Copies the live controls into the running session, if any.
     fn push_to_ctl(&self) {
         if let Some(s) = &self.session {
@@ -108,8 +115,10 @@ pub struct Shared {
 impl Shared {
     pub fn new(waker: Waker, mut settings: Settings) -> Arc<Self> {
         settings.offset_ms = model::clamp_offset(settings.offset_ms);
+        settings.offset_le_ms = settings.offset_le_ms.map(model::clamp_offset);
         for p in &mut settings.profiles {
             p.offset_ms = model::clamp_offset(p.offset_ms);
+            p.offset_le_ms = p.offset_le_ms.map(model::clamp_offset);
             p.vol_left = model::clamp_vol(p.vol_left);
             p.vol_right = model::clamp_vol(p.vol_right);
         }
@@ -129,6 +138,7 @@ impl Shared {
                 devices: None,
                 devices_loading: false,
                 paired: Vec::new(),
+                transports: Vec::new(),
                 setup_requested: false,
                 autostart: false,
             }),
@@ -258,7 +268,7 @@ impl Shared {
 
     // ---- live controls --------------------------------------------------
 
-    /// Sets the delay. Returns false (and changes nothing) while the delay is
+    /// Sets the delay in effect (LE Audio has its own). Returns false (and changes nothing) while the delay is
     /// locked, whatever asked: UI, hotkeys or the tray.
     pub fn set_offset(&self, ms: i32) -> bool {
         let mut c = self.lock();
@@ -267,8 +277,8 @@ impl Shared {
             log::event(&format!("offset change to {ms} refused: delay is locked"));
             return false;
         }
-        c.settings.offset_ms = model::clamp_offset(ms);
-        c.settings.sync_active_calibration();
+        let le = c.le_active();
+        c.settings.set_offset(model::clamp_offset(ms), le);
         c.push_to_ctl();
         c.mark_dirty();
         drop(c);
@@ -277,9 +287,13 @@ impl Shared {
     }
 
     pub fn nudge(&self, delta: i32) {
-        let now = self.lock().settings.offset_ms;
-        if self.set_offset(model::step_offset(now, delta)) {
-            log::event(&format!("offset {:+} -> {}", delta, self.lock().settings.offset_ms));
+        let now = {
+            let c = self.lock();
+            c.settings.effective_offset(c.le_active())
+        };
+        let next = model::step_offset(now, delta);
+        if self.set_offset(next) {
+            log::event(&format!("offset {delta:+} -> {next}"));
         }
     }
 
@@ -448,6 +462,17 @@ impl Shared {
         self.repaint();
     }
 
+    pub fn set_le_low_latency(&self, on: bool) {
+        let mut c = self.lock();
+        c.settings.le_low_latency = on;
+        if let Some(s) = &c.session {
+            s.set_le_low_latency(on);
+        }
+        c.mark_dirty();
+        drop(c);
+        self.repaint();
+    }
+
     /// Reads the autostart entry (a registry read) into the shared state.
     pub fn reload_autostart(&self) {
         let on = autostart::is_enabled();
@@ -491,11 +516,13 @@ impl Shared {
             let mut names = duoear::list_output_devices();
             names.sort();
             names.dedup();
-            // The Bluetooth lookup takes a few ms, so it is done here too.
+            // The Bluetooth lookups take a few ms, so they are done here too.
             let paired = duoear::bluetooth::paired_devices();
+            let transports = duoear::transport::render_transports();
             let mut c = me.lock();
             c.devices = Some(names);
             c.paired = paired;
+            c.transports = transports;
             c.devices_loading = false;
             drop(c);
             me.repaint();
