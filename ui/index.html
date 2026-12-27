@@ -745,6 +745,12 @@ const ui = { power: false, bootAt: performance.now(), locked: false, stereo: fal
   devs: null, btKnown: {},               // output devices from the host, null until the first list arrives; btKnown: names that were seen as Bluetooth
   openOnPush: false };                   // preview only: open the setup screen with the first state push
 
+// ---------- drawing on demand ----------
+// Frames are requested only while something moves; wake() is called by whatever can change the picture.
+let raf = 0, dirty = true, asleep = false, oledMoves = false, soundAt = -1e9;
+const schedule = () => { if (!raf && !document.hidden) raf = requestAnimationFrame(frame); };
+const wake = () => { dirty = true; schedule(); };
+
 // ---------- keys ----------
 const svg = (d, w = 1.9, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const key = (attr, label, title, color, d) => `<div class="k" style="--c: var(--${color})"><i class="pip"></i><span class="well"><button class="rk" ${attr} data-a="${label}">${svg(d)}</button></span><span class="t" data-t="${title}"></span></div>`;
@@ -822,7 +828,7 @@ function scheduleFirst() {
 const lvl = { v: 0, t: -1e9 };
 window.duoear = {
   state(s) { if (!s || typeof s !== 'object') return; pushed = s; apply(s, false); },
-  level(v) { lvl.v = Math.max(0, +v || 0); lvl.t = performance.now(); },
+  level(v) { lvl.v = Math.max(0, +v || 0); lvl.t = performance.now(); if (lvl.v > 0) schedule(); },   // silence needs no frame: the history decays by itself
   openSetup() { openSetup(); },                                   // the host (tray menu) asks for the setup screen; no effect when it is already open
   devices(list) {
     const had = ui.devs && new Set(ui.devs.filter((d) => d.bt !== false).map((d) => d.name));
@@ -830,6 +836,7 @@ window.duoear = {
     for (const d of ui.devs) if (d.bt != null) ui.btKnown[d.name] = true;
     if (had && su.open) for (const d of ui.devs) if (d.bt !== false && !had.has(d.name)) su.fresh[d.name] = performance.now();   // plugged in while the user is looking: point at it
     if (su.open) refresh(); else if (!pf.open) send('devices:off');             // the list was only wanted once, to know which ear is the Bluetooth one
+    wake();
   },
 };
 
@@ -838,12 +845,14 @@ window.duoear = {
 let NOW = 0, ref = 0.02, refAt = 0;
 const hist = [];
 function sample(now) {
-  const dt = refAt ? clamp((now - refAt) / 1000, 0, 0.25) : 0; refAt = now;
+  const gap = refAt ? Math.max(0, (now - refAt) / 1000) : 0, dt = Math.min(gap, 0.25); refAt = now;
   let v = now - lvl.t < 120 ? lvl.v : 0;                          // a level older than 120 ms is silence
-  ref = Math.max(0.02, v, ref * Math.exp(-dt / 3));
+  ref = Math.max(0.02, v, ref * Math.exp(-gap / 3));                  // the whole gap: it goes on falling while no frames are drawn
   v = Math.min(1, Math.pow(v / ref, 1.6));
   const prev = hist.length ? hist[hist.length - 1].v : 0;
-  hist.push({ t: now, v: Math.max(v, prev * Math.exp(-dt / 0.075)) });   // fast attack, short release, the same at every refresh rate
+  const out = Math.max(v, prev * Math.exp(-dt / 0.075));          // fast attack, short release, the same at every refresh rate
+  hist.push({ t: now, v: out < 0.001 ? 0 : out });                // a tail far too small to see ends here
+  if (out >= 0.001) soundAt = now;
   while (hist.length && now - hist[0].t > 1400) hist.shift();
 }
 // Signal level `ago` milliseconds in the past (0 = right now).
@@ -881,7 +890,7 @@ function turn(dv, drag) {
   sync(flip);
 }
 function sync(anim) {
-  still = false;
+  wake();
   const m = MODES[ui.mode], a = m.angle();
   for (const el of [grip, rot]) { el.classList.toggle('anim', !!anim); el.style.transform = `rotate(${a}deg)`; }
   app.classList.toggle('off', !ui.power);
@@ -1134,6 +1143,7 @@ function renderKeys() {
 }
 function refresh() {
   if (!su.open) return;
+  wake();
   renderTags(); renderHeader(); if (!drag.on) renderList(); renderKeys();
   if (su.reveal) { revealHi(); su.reveal = false; }
 }
@@ -1169,7 +1179,7 @@ function openSetup(o = {}) {
   if (o.instant) { app.classList.add('notrans'); head.t = 1; }
   app.classList.add('big', 'setup');
   if (o.instant) requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove('notrans')));
-  if (su.introHold) { head.yaw = Math.PI; head.vy = 0; clearTimeout(introTimer); introTimer = setTimeout(() => { su.introHold = false; }, 1100); }   // first launch: the head faces us, then turns to the first ear
+  if (su.introHold) { head.yaw = Math.PI; head.vy = 0; clearTimeout(introTimer); introTimer = setTimeout(() => { su.introHold = false; wake(); }, 1100); }   // first launch: the head faces us, then turns to the first ear
   renderChips(); refresh();
 }
 function closeSetup() {
@@ -1184,7 +1194,7 @@ function closeSetup() {
 // ----- dragging a device onto an ear -----
 const drag = { row: null, on: false, x: 0, y: 0, name: '', ghost: null, over: null, id: 0 };
 const overEar = (x, y) => { const r = $('hd').getBoundingClientRect(); return y < r.top - 48 || y > r.bottom || x < r.left || x > r.right ? null : x < r.left + r.width / 2 ? 'L' : 'R'; };
-function setOver(e) { if (drag.over === e) return; drag.over = e; for (const k of ['L', 'R']) { $('hf' + k).classList.toggle('over', e === k); $('tag' + k).classList.toggle('over', e === k); } }
+function setOver(e) { if (drag.over === e) return; drag.over = e; wake(); for (const k of ['L', 'R']) { $('hf' + k).classList.toggle('over', e === k); $('tag' + k).classList.toggle('over', e === k); } }
 function endDrag() {
   if (drag.ghost) drag.ghost.remove();
   const was = drag.on; drag.row = null; drag.on = false; drag.ghost = null; setOver(null);
@@ -1256,7 +1266,7 @@ function setupKey(e) {
 // ---------- settings ----------
 // What concerns the whole program and is set once: a screen of its own behind the gear, next to the power switch. Every change applies at once.
 // The keys stay in reach: a parameter key leads straight back to that parameter, and the test tick helps while choosing the source.
-const pf = { open: false, src: false, key: '' };
+const pf = { open: false, src: false, key: '', at: 0 };
 const SW = [['autostart', 'swAuto'], ['live', 'swLive'], ['notes', 'swNotes'], ['output', 'swOut'], ['lowlat', 'swLow']];
 function renderPrefs() {
   const p = ui.prefs, lost = ui.sink.state === 'missing' || ui.sink.state === 'error';
@@ -1280,7 +1290,7 @@ function renderPrefs() {
 function openPrefs() {
   if (pf.open || su.open) return;
   pf.open = true; pf.src = false; pf.key = ''; $('pvb').scrollTop = 0; $('gear').classList.add('on'); $('gear').setAttribute('aria-expanded', 'true');
-  send('devices'); app.classList.add('big', 'prefs'); renderPrefs();
+  send('devices'); app.classList.add('big', 'prefs'); pf.at = performance.now(); renderPrefs(); wake();
 }
 function closePrefs() {
   if (!pf.open) return;
@@ -1297,7 +1307,7 @@ $('srcRow').addEventListener('click', () => { pf.src = !pf.src; renderPrefs(); i
 // ---------- the head: one model for both screens ----------
 // On the main screen it sits at the right of the display, seen from behind, so left really is on the left. In setup it grows and turns to the ear in view.
 const MAIN = { x: 241, y: 84, h: 156 }, BIG = { x: 166, y: 48 + 116, h: 222 }, TURN = 0.98;
-const head = { gl: null, t: 0, yaw: 0, vy: 0, pitch: 0.06, vp: 0, free: 0, grab: false, px: 0, py: 0, key: '', ping: { L: -1e9, R: -1e9 }, on: { L: 1, R: 1 }, dim: 0, at: 0, drawn: 0, tried: false };
+const head = { gl: null, t: 0, yaw: 0, vy: 0, pitch: 0.06, vp: 0, free: 0, grab: false, px: 0, py: 0, key: '', shown: [0, 0, 0], ping: { L: -1e9, R: -1e9 }, on: { L: 1, R: 1 }, dim: 0, at: 0, drawn: 0, tried: false };
 // Without WebGL a plain view from above takes its place.
 function flat(canvas) {
   const g = canvas.getContext('2d'); if (!g) return null;
@@ -1319,16 +1329,17 @@ const T0 = performance.now(), leadY = { L: 60, R: 60 };
 function makeHead() {
   head.tried = true; let c = $('head');
   try { head.gl = Head3D.create(c); } catch (e) { head.gl = null; const n = c.cloneNode(); c.replaceWith(n); c = n; }
-  if (head.gl) c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); head.gl = null; const n = c.cloneNode(); c.replaceWith(n); setTimeout(() => { head.tried = false; }, 800); });
+  if (head.gl) c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); head.gl = null; const n = c.cloneNode(); c.replaceWith(n); setTimeout(() => { head.tried = false; wake(); }, 800); });
   else head.gl = flat(c);
   head.key = '';
 }
 const kindIn = (n, bt) => (n == null ? null : bt ? 'aid' : 'bud');              // Bluetooth devices are shown as hearing aids, everything else as a wired bud
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const pingAt = (now, t) => { const p = (now - t) / 1000; return p < 0 || p > 1.1 ? 0 : 0.03 + p * 1.75; };
+// Returns true while it needs further frames.
 function drawHead(now) {
-  if (!head.tried) { if (now - T0 > 60 && Head3D.step()) makeHead(); if (!head.tried) return; }   // the page is on screen before the model is built, one part per frame
-  const h = head.gl; if (!h) return;
+  if (!head.tried) { if (now - T0 > 60 && Head3D.step()) makeHead(); if (!head.tried) return true; }   // the page is on screen before the model is built, one part per frame
+  const h = head.gl; if (!h) return false;
   const dt = Math.min(0.05, Math.max(0.001, (now - head.at) / 1000)); head.at = now;
   head.t = clamp(head.t + (su.open ? 1 : -1) * dt / 0.5, 0, 1); const t = ease(head.t);
   const v = h.view, L = h.look, tiny = card.on; v.x = mix(MAIN.x, BIG.x + Math.sin(head.yaw) * 13, t); v.y = mix(MAIN.y, BIG.y, t); v.h = mix(MAIN.h, BIG.h, t); if (tiny) Object.assign(v, TINY);
@@ -1353,10 +1364,10 @@ function drawHead(now) {
     const p = ui.profiles.find((q) => q.id === ui.profile) || {}, bt = (e, n) => isBt(e.name || n || e.label);
     l = ui.left.state === 'unused' ? null : kindIn('x', bt(ui.left, p.left)); r = ui.right.state === 'unused' ? null : kindIn('x', bt(ui.right, p.right)); okL = !isAbs(ui.left); okR = !isAbs(ui.right);
   }
-  L.left = l; L.right = r; const blink = 0.35 + 0.35 * Math.sin(now / 260); L.okL = okL ? 1 : su.open ? 0 : blink; L.okR = okR ? 1 : su.open ? 0 : blink;
+  L.left = l; L.right = r; const blink = 0.35 + 0.35 * Math.sin(now / 260); L.okL = okL || !l ? 1 : su.open ? 0 : blink; L.okR = okR || !r ? 1 : su.open ? 0 : blink;
   for (const k of ['L', 'R']) head.on[k] += (((see && see !== k) ? 0.35 : 1) - head.on[k]) * Math.min(1, dt * 10);
   L.onL = head.on.L; L.onR = head.on.R;
-  const boot = tiny ? (card.dim ? 0.3 : 1) : pf.open ? 0 : ui.power ? clamp((age - 0.1) / 0.5, 0, 1) : 0.2; head.dim += (mix(boot, 1, t) - head.dim) * Math.min(1, dt * 12); L.dim = head.dim;
+  const boot = tiny ? (card.dim ? 0.3 : 1) : pf.open ? 0 : ui.power ? clamp((age - 0.1) / 0.5, 0, 1) : 0.2, dimTo = mix(boot, 1, t); head.dim += (dimTo - head.dim) * Math.min(1, dt * 12); L.dim = head.dim;
   L.line = tiny ? 0.8 : mix(0.95, 1.1, t); L.grid = tiny ? 0 : mix(0.026, 0.055, t);
   // sound runs over the surface; still while the test tick is on, because then the user listens
   const mono = ui.mode === 'mod' && !ui.stereo && !su.open, quiet = !ui.power || (ui.tick && ui.mode === 'gec') || su.open;
@@ -1364,11 +1375,28 @@ function drawHead(now) {
   L.gainL = quiet || !okL || ui.mode === 'sag' ? 0 : Math.min(1.4, ui.vl / 100); L.gainR = quiet || !okR || ui.mode === 'sol' ? 0 : Math.min(1.4, ui.vr / 100);
   let sound = 0; if (L.gainL || L.gainR) for (let i = 0; i < 32; i++) { L.env[i] = env(i * 13); sound = Math.max(sound, L.env[i]); } else L.env.fill(0);
   L.pingL = pingAt(now, head.ping.L); L.pingR = pingAt(now, head.ping.R);
-  if (now - head.drawn < 13 && !head.grab) return;                              // 60 pictures a second are enough, whatever the screen does
-  const key = [tiny, v.x, v.y, v.h, v.yaw * 60, v.pitch * 60, L.okL * 9, L.okR * 9, L.onL * 30, L.onR * 30, L.dim * 60].map((n) => (+n).toFixed(1)).join() + l + r + mono + devicePixelRatio;
-  if (key !== head.key || sound > 0.004 || head.wet || L.pingL || L.pingR) { h.draw(); head.drawn = now; head.key = key; head.wet = sound > 0.004 || L.pingL > 0 || L.pingR > 0; }   // nothing moved: keep the picture
+  if (now - head.drawn < 13 && !head.grab) return true;                         // 60 pictures a second are enough, whatever the screen does
+  const dark = L.dim <= 0.003, live = !dark && (sound > 0.004 || L.pingL > 0 || L.pingR > 0);
+  const key = dark ? 'dark' : [tiny, v.x, v.y, v.h, v.yaw * 60, v.pitch * 60, L.okL * 9, L.okR * 9, L.onL * 30, L.onR * 30, L.dim * 60].map((n) => (+n).toFixed(1)).join() + l + r + mono + devicePixelRatio;
+  const paint = () => { h.draw(); head.drawn = now; head.key = key; head.shown = [v.yaw, v.pitch, L.dim]; };
+  if (key !== head.key || live || (head.wet && !dark)) { paint(); head.wet = live; }   // nothing moved: keep the picture
   if (su.open || head.t > 0) leads(h, t);
   if (su.introHold !== head.hold) { head.hold = su.introHold; $('sv').classList.toggle('hold', su.introHold); }
+  // Does anything here still move?
+  let turning = false;
+  if (!head.grab && now >= head.free) {
+    if (su.introHold) turning = Math.abs(head.vy) > 0.0002 || Math.abs(head.vp) > 0.0002 || Math.abs(gp - head.pitch) > 0.00002;
+    else { let d = goal - head.yaw; d -= Math.round(d / TAU) * TAU; turning = Math.abs(d) > 0.00002 || Math.abs(head.vy) > 0.0002 || Math.abs(gp - head.pitch) > 0.00002 || Math.abs(head.vp) > 0.0002; }
+  }
+  const more = turning || head.grab || now < head.free || head.t !== (su.open ? 1 : 0)
+    || (su.open && !see && !su.introHold)                                        // it sways while no ear is in view
+    || (ui.power && !su.open && !tiny && age < 0.65)                             // start-up
+    || Math.abs(dimTo - head.dim) > 0.0001 || (!dark && (Math.abs((see && see !== 'L' ? 0.35 : 1) - head.on.L) > 0.0002 || Math.abs((see && see !== 'R' ? 0.35 : 1) - head.on.R) > 0.0002))
+    || (!dark && !su.open && ((l && !okL) || (r && !okR)))                       // a device that is gone blinks
+    || head.wet || now < head.ping.L + 1100 || now < head.ping.R + 1100;
+  // The key is rounded: before resting, make the picture that stays the exact final one.
+  if (!more && !dark && [v.yaw, v.pitch, L.dim].some((n, i) => Math.abs(n - head.shown[i]) > 1e-4)) paint();
+  return more;
 }
 // A thin line from under each label down and across to its ear.
 function leads(h, t) {
@@ -1378,9 +1406,9 @@ function leads(h, t) {
     p.style.opacity = su.introHold || !su.open ? 0 : clamp(e.front * t, 0, 1) * (su.ear && su.ear !== k ? 0.25 : 0.9) * ((x1 - x0) * s > 14 ? 1 : 0);
   }
 }
-$('hd').addEventListener('pointerdown', (e) => { if (e.button !== 0 || e.target.closest('.tag')) return; head.grab = true; head.moved = 0; head.px = e.clientX; head.py = e.clientY; head.vy = 0; $('hd').setPointerCapture(e.pointerId); $('hd').classList.add('grab'); });
+$('hd').addEventListener('pointerdown', (e) => { if (e.button !== 0 || e.target.closest('.tag')) return; wake(); head.grab = true; head.moved = 0; head.px = e.clientX; head.py = e.clientY; head.vy = 0; $('hd').setPointerCapture(e.pointerId); $('hd').classList.add('grab'); });
 $('hd').addEventListener('pointermove', (e) => {
-  if (!head.grab) return; const dx = e.clientX - head.px, dy = e.clientY - head.py, now = performance.now(), s = Math.max(8, now - (head.mt || now)); head.px = e.clientX; head.py = e.clientY; head.mt = now; head.moved += Math.abs(dx) + Math.abs(dy);
+  if (!head.grab) return; wake(); const dx = e.clientX - head.px, dy = e.clientY - head.py, now = performance.now(), s = Math.max(8, now - (head.mt || now)); head.px = e.clientX; head.py = e.clientY; head.mt = now; head.moved += Math.abs(dx) + Math.abs(dy);
   head.yaw += dx * 0.0125; head.pitch = clamp(head.pitch + dy * 0.008, -0.55, 0.75); head.vy = mix(head.vy, dx * 0.0125 / (s / 1000), 0.4);
 });
 for (const n of ['pointerup', 'pointercancel']) $('hd').addEventListener(n, (e) => {
@@ -1408,6 +1436,7 @@ function printScale(m) {
 }
 const cols = new Array(N), als = new Float32Array(N), BOOT = 0.75, LAP = ['gec', 'sol', 'sag', 'mod'];
 let ringKey = '';
+// Returns true while it needs further frames.
 function drawRing(now) {
   const m = ui.mode, fade = clamp((now - ui.modeAt) / 260, 0, 1), d = ui.d, ad = Math.abs(d), s = d < 0 ? -1 : 1;
   const lv = Math.min(1, ui.vl / 120), rv = Math.min(1, ui.vr / 120), lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs;   // with either ear gone, the other plays undelayed
@@ -1415,8 +1444,9 @@ function drawRing(now) {
   const quiet = ui.tick && m === 'gec', e0 = quiet ? 0 : env(0), eL = lAbs ? 0 : e0, eR = rAbs ? 0 : e0;
   const sweep = (now - ui.sweep) / 700, blink = 0.5 + 0.5 * Math.sin(now / 260), bs = (now - ui.bootAt) / 1000, bf = clamp((bs - BOOT) / 0.25, 0, 1);
   const lvNow = !ui.power ? 0 : m === 'sol' ? eL : m === 'sag' ? eR : m === 'mod' ? Math.max(eL, eR) : e0;
-  const k = [m, d, ui.vl, ui.vr, ui.stereo, ui.power, ui.locked, live, fade, bf, lvNow.toFixed(2), sweep < 1 ? sweep : 1, live ? 0 : blink.toFixed(2)].join();
-  if (k === ringKey && bs > 1.2) return; ringKey = k;                           // nothing changed: keep the picture
+  const amber = !live && m === 'gec', more = fade < 1 || (ui.power && (bs <= 1.2 || sweep < 1 || amber));
+  const k = [m, d, ui.vl, ui.vr, ui.stereo, ui.power, ui.locked, live, fade, bf, lvNow.toFixed(2), sweep < 1 ? sweep : 1, amber ? blink.toFixed(2) : 0].join();
+  if (k === ringKey && bs > 1.2) return more; ringKey = k;                      // nothing changed: keep the picture
   rg.clearRect(0, 0, 352, 352);
   rg.globalAlpha = (ui.power ? 1 : 0.55) * (0.3 + 0.7 * fade); printScale(m); rg.globalAlpha = 1;
   for (let i = 0; i < N; i++) {
@@ -1469,6 +1499,7 @@ function drawRing(now) {
     if (c && a > 0.72) { rg.beginPath(); rg.arc(L.x, L.y, 1, 0, TAU); rg.fillStyle = `rgba(255,255,255,${(a - 0.72) * 2.6})`; rg.fill(); }
   }
   app.style.setProperty('--lv', lvNow.toFixed(2));                              // the marker on the dial breathes with whatever the selected ear is playing
+  return more;
 }
 
 // ---------- display: thin line art and one big number ----------
@@ -1530,11 +1561,13 @@ function message(now) {
   if (ui.leUnset) return [T(['LE Audio bağlandı,', 'gecikmeyi ayarla'], ['LE Audio is on,', 'set the delay']), 1];
   return [[waits(ui.d)], 0];
 }
+// Returns true while it needs further frames for something other than sound.
 function drawOled(now) {
+  const moving = !!head.gl && head.t !== (su.open ? 1 : 0);                     // the display is growing or shrinking
   og.setTransform(2, 0, 0, 2, 0, 0); og.globalAlpha = 1; og.shadowBlur = 0; og.clearRect(0, 0, OW, OH); og.textBaseline = 'alphabetic';
-  if (head.t >= 1) return;
-  if (!ui.power) { text(T('Kapalı', 'Off'), 16, 74, 26, 'rgba(236,236,240,.5)', 'left', 300); text(T('Ses normal çalıyor', 'Sound plays as usual'), 16, 98, 13, 'rgba(236,236,240,.42)'); return; }
-  const bt = (now - ui.bootAt) / 1000; if (bt < BOOT) { boot(bt / BOOT); return; }
+  if (head.t >= 1) return moving;
+  if (!ui.power) { text(T('Kapalı', 'Off'), 16, 74, 26, 'rgba(236,236,240,.5)', 'left', 300); text(T('Ses normal çalıyor', 'Sound plays as usual'), 16, 98, 13, 'rgba(236,236,240,.42)'); return moving; }
+  const bt = (now - ui.bootAt) / 1000; if (bt < BOOT) { boot(bt / BOOT); return true; }
   const bf = clamp((bt - BOOT) / 0.25, 0, 1), m = ui.mode, d = ui.d, ad = Math.abs(d), lv = Math.min(1.3, ui.vl / 100), rv = Math.min(1.3, ui.vr / 100);
   const lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs, k = clamp((now - ui.modeAt) / 220, 0, 1), A = bf * k;
   const lock = m === 'gec' && ui.locked, c = lock ? COL.mod : COL[m];
@@ -1563,18 +1596,33 @@ function drawOled(now) {
     const xs = 314 - (ad / SPAN) * 280, y = (yL + yR) / 2; og.globalAlpha = A; og.strokeStyle = c; og.lineWidth = 1.6; og.lineCap = 'round';
     og.beginPath(); og.moveTo(xs, y); og.lineTo(314, y); og.moveTo(xs, y - 3); og.lineTo(xs, y + 3); og.moveTo(314, y - 3); og.lineTo(314, y + 3); og.stroke();
   }
+  // still moving: the fades after start-up and a mode change, a pulsing warning, the "it is locked" hint
+  return moving || bf < 1 || k < 1 || tone === 1 || (ui.locked && now - ui.nopeAt < 1150);
 }
 
-// Nothing runs while the window is hidden, and a switched-off display is drawn once.
-let raf = 0, still = false;
-const schedule = () => { if (!raf && !document.hidden) raf = requestAnimationFrame(frame); };
+// Nothing runs while the window is hidden, and nothing at all once the picture stands still.
 function frame(now) {
   raf = 0; NOW = now; if (document.hidden) return;
-  if (card.on) sample(now);
-  else if (ui.power || su.open || head.t > 0 || !still) { sample(now); if (!su.open && !pf.open) { drawRing(now); } drawOled(now); still = !ui.power && !su.open && head.t === 0; }
-  drawHead(now); schedule();
+  if (asleep) { asleep = false; head.at = now - 1000 / 60; }                  // the first step after a rest is one frame long
+  const changed = dirty; dirty = false;
+  sample(now);
+  const sounding = now - soundAt < SPAN + 100;                                 // until the last bar has left the trace
+  let more = sounding;
+  if (!card.on) {
+    if (!su.open && !pf.open) more = drawRing(now) || more;
+    const unseen = (pf.open && now - pf.at > 500) || (su.open && head.t >= 1);   // faded out behind the settings, or grown over by setup
+    if (changed || ((sounding || oledMoves) && !unseen)) oledMoves = drawOled(now);
+    more = (oledMoves && !unseen) || more;
+  }
+  more = drawHead(now) || more;
+  if (more || dirty) schedule(); else asleep = true;
 }
-document.addEventListener('visibilitychange', () => { refAt = 0; still = false; head.at = performance.now(); schedule(); });
+document.addEventListener('visibilitychange', () => { refAt = 0; head.at = performance.now(); wake(); });
+// A safety net beside the handlers themselves: any input, a resize and a new pixel ratio draw at least once.
+for (const n of ['pointerdown', 'pointerup', 'keydown', 'wheel']) window.addEventListener(n, wake, { capture: true, passive: true });
+window.addEventListener('resize', wake);
+const watchRatio = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { wake(); watchRatio(); }, { once: true });
+watchRatio();
 relabel(); sync(); schedule();
 window.addEventListener('load', () => { send('ready'); send('devices'); });
 
@@ -1591,7 +1639,7 @@ function fly(el, x, y, out, ms, done, easing = SPRING) {
     : el.animate([{ ...away }, { opacity: 1, offset: 0.22 }, here], { duration: ms, easing });
   moving.onfinish = () => { const m = moving; moving = null; if (done) done(); m.cancel(); };
 }
-function enter(x, y) { endNote(); document.documentElement.classList.remove('away'); fly(app, x, y, false, 520, null, SOFT_SPRING); if (ui.power && !su.open) head.vy += 5; }
+function enter(x, y) { endNote(); document.documentElement.classList.remove('away'); fly(app, x, y, false, 520, null, SOFT_SPRING); if (ui.power && !su.open) head.vy += 5; wake(); }
 function leave(x, y) { if (pf.open) closePrefs(); fly(app, x, y, true, 190, () => { document.documentElement.classList.add('away'); send('win:gone'); }); }
 
 // ---------- the card by the tray ----------
@@ -1616,6 +1664,7 @@ function note(n, x, y) {
   if (n.kind === 'power' && n.on) head.ping.L = head.ping.R = performance.now() + 260;
   if (fresh) { $('cardH').appendChild($('head')); head.key = ''; if (card.ear) { head.yaw = 0; head.vy = 0; } fly(el, x, y, false, 560); }
   else if (n.kind !== 'delay') { const t = $('cardB'); t.getAnimations().forEach((a) => a.cancel()); t.animate([{ opacity: 0, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2, .8, .3, 1)' }); }
+  wake();
   stay(n.kind === 'delay' ? 1500 : n.kind === 'lost' ? 4500 : 2600);
 }
 function stay(ms) { clearTimeout(card.timer); card.timer = setTimeout(() => { if (card.over) stay(700); else dropNote(); }, ms); }
@@ -1623,7 +1672,7 @@ function dropNote() { clearTimeout(card.timer); if (card.on) fly($('card'), card
 function endNote() {
   if (!card.on) return;
   clearTimeout(card.timer); card.on = card.over = false; card.ear = null; card.dim = false;
-  document.documentElement.classList.remove('note'); $('oled').after($('head')); head.key = ''; still = false;
+  document.documentElement.classList.remove('note'); $('oled').after($('head')); head.key = ''; wake();
 }
 $('card').addEventListener('pointerenter', () => { card.over = true; });
 $('card').addEventListener('pointerleave', () => { card.over = false; stay(700); });
