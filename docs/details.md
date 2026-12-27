@@ -91,6 +91,7 @@ Console keys: `Left/Right` ±5 ms, `Down/Up` ±1 ms, `T` tick, `M` mono/stereo, 
 | `device_src`, `device_a`, `device_b` | Parts of the device names. An empty `device_b` means no Bluetooth device |
 | `manage_default_device`, `enabled`, `locked` | Default output handling, on/off, delay lock |
 | `le_low_latency` | Low latency stream for LE Audio outputs |
+| `tray_live`, `tray_notes` | Moving tray icon, cards by the tray |
 | `active_profile`, `profile.<id>.*` | Saved profiles, at most eight |
 
 ## macOS

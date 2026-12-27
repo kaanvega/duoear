@@ -9,11 +9,14 @@
   <img src="docs/setup.png" width="48%" alt="DuoEar kurulum ekranı: sol kulağındaki işitme cihazını gösteren çizgi kafa, altında L ve R düğmeli cihaz listesi">
 </p>
 
+<p align="center"><img src="docs/card.png" width="320" alt="Tepsinin üstünde küçük bir kart: sol kulağın bağlantısı koptu"></p>
+
 Bir kulağında işitme cihazı varsa ve öbürüyle iyi duyuyorsan Windows seni seçim yapmaya zorlar: ses ya cihaza gider ya kulaklığa. İkisine birden çaldığında da Bluetooth geç kalır ve her şeyi iki kez duyarsın. DuoEar ikisine birden çalar, kablolu tarafı da Bluetooth yetişene kadar bekletir.
 
 ## Neler yapar
 
 - **Sistem tepsisinde yaşar.** Simgeye tıklayınca açılır, yeniden tıklayınca kapanır. Görev çubuğunda yer tutmaz.
+- **Olan biteni haber verir.** Simge sesle birlikte oynar, kopan işitme cihazını sarı halkayla gösterir. Pencere kapalıyken bir şey değişirse küçük bir kart çıkıp haber verir ve kendiliğinden gider.
 - **Gecikmeyi kulağınla ayarlarsın.** Test tıkını aç, iki tık tek tık olana kadar kadranı çevir.
 - **Cihazlarını hatırlar.** Her profil iki kulağın cihazını, gecikmesini ve ses düzeylerini saklar.
 - **Bağlantı kopunca durmaz.** İşitme cihazı koparsa kulaklık gecikmesiz çalmaya devam eder, cihaz dönünce yeniden eşitlenir.

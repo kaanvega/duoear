@@ -10,11 +10,14 @@
   <img src="docs/setup.png" width="48%" alt="DuoEar setup screen: a head drawn in outline, turned to show a hearing aid on its left ear, above a list of devices with L and R buttons">
 </p>
 
+<p align="center"><img src="docs/card.png" width="320" alt="A small card by the tray: the left ear lost its connection"></p>
+
 If you wear a hearing aid in one ear and hear well with the other, Windows makes you choose: sound goes to the hearing aid or to the headphone. Play it on both and Bluetooth arrives late, so you hear everything twice. DuoEar plays to both and holds the wired side back until they match.
 
 ## What it does
 
 - **Lives in the system tray.** Click the icon to open it, click again to close it. No taskbar button.
+- **Tells you what is going on.** The icon moves with the sound and shows a lost hearing aid as an amber ring. When something changes while the window is closed, a small card says so and leaves by itself.
 - **Sets the delay by ear.** Turn on the test tick and turn the dial until two ticks become one.
 - **Remembers your devices.** Profiles keep a device for each ear, with its own delay and volumes.
 - **Copes with disconnects.** If the hearing aid drops out, the headphone carries on without delay. When it returns, they line up again.
