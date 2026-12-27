@@ -15,10 +15,13 @@
 //! UI -> host messages (`window.ipc.postMessage`) arrive on the UI thread and
 //! are handled right in the webview's IPC callback (see [`handle_ipc`]); that
 //! callback never blocks. Everything else happens in [`App::pump`], which runs
-//! on every wake (any thread can wake the loop through [`Shared`]) and on a
-//! timer while the window is shown. While the window is hidden the loop just
-//! waits: whatever matters then (tray, hotkeys, second launch) arrives as a wake.
+//! on every wake (any thread can wake the loop through [`Shared`]) and every
+//! [`STATUS_EVERY`] while the window is shown or a session runs; the timer
+//! wake-ups in between only push the level and move the icon. Otherwise the loop
+//! just waits: whatever matters then (tray, hotkeys, second launch) arrives as a
+//! wake.
 
+use crate::alarm::Alarm;
 use crate::autostart;
 use crate::hotkeys::{self, Hotkeys};
 use crate::icon;
@@ -52,8 +55,6 @@ const HTML: &str = include_str!("../../../ui/index.html");
 const LEVEL_EVERY: Duration = Duration::from_millis(16);
 /// Longest a status refresh is put off (hot-plug changes show up within this).
 const STATUS_EVERY: Duration = Duration::from_millis(250);
-/// Poll interval while the window is shown but there is nothing to meter.
-const IDLE_POLL: Duration = Duration::from_millis(250);
 /// How often the device list and the Bluetooth links are looked at while the
 /// page wants the list (the Bluetooth query takes a few ms).
 const DEVICE_POLL: Duration = Duration::from_secs(1);
@@ -87,6 +88,8 @@ enum Shown {
 enum UserEvent {
     /// Something in the shared state changed: run the pump.
     Wake,
+    /// A deadline of [`App::deadline`] was reached.
+    Tick,
     /// The page sent `ready`.
     UiReady,
     /// The page sent `devices`: it wants the list of output devices.
@@ -155,6 +158,11 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         }
     };
 
+    let alarm_proxy = proxy.clone();
+    let alarm = Alarm::new(move || {
+        let _ = alarm_proxy.send_event(UserEvent::Tick);
+    });
+
     let data_dir = webview_data_dir();
     if let Some(dir) = &data_dir {
         let _ = std::fs::create_dir_all(dir);
@@ -163,6 +171,7 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
     let mut app = App {
         shared,
         window,
+        alarm,
         webview: None,
         web_context: WebContext::new(data_dir),
         proxy,
@@ -315,6 +324,8 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
 struct App {
     shared: Arc<Shared>,
     window: Rc<Window>,
+    /// The loop's timer; `None` where `ControlFlow::WaitUntil` has to do.
+    alarm: Option<Alarm>,
     /// `None` until the window is first shown. Declared before `web_context`,
     /// which must outlive it.
     webview: Option<WebView>,
@@ -386,13 +397,7 @@ impl App {
                 self.init();
                 self.pump();
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
-                // With the window closed, most wake-ups are only for the icon.
-                if self.shown != Shown::Hidden || self.last_status.elapsed() >= HIDDEN_POLL {
-                    self.pump();
-                }
-                self.move_icon();
-            }
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) | Event::UserEvent(UserEvent::Tick) => self.timer(),
             Event::UserEvent(UserEvent::Wake) => self.pump(),
             Event::UserEvent(UserEvent::UiReady) => {
                 log::event("ui ready");
@@ -444,6 +449,36 @@ impl App {
             _ => {}
         }
         *control_flow = self.flow();
+    }
+
+    /// A deadline was reached. Most are only due for a level push or a step of
+    /// the icon, which need no look at the rest of the shared state.
+    fn timer(&mut self) {
+        let now = Instant::now();
+        let full = if self.shown == Shown::Hidden {
+            now.duration_since(self.last_status) >= HIDDEN_POLL
+        } else {
+            now >= self.pump_at()
+        };
+        if full {
+            self.pump();
+        } else {
+            self.push_level(now);
+        }
+        self.move_icon();
+    }
+
+    /// When the shown window needs the next full pump if nothing wakes it: for
+    /// the status, a card or closing deadline, or the device list.
+    fn pump_at(&self) -> Instant {
+        let mut at = self.last_status + STATUS_EVERY;
+        if let Shown::Leaving(end) | Shown::Card(end) = self.shown {
+            at = at.min(end);
+        }
+        if self.devices_wanted && self.visible {
+            at = at.min(self.next_device_poll);
+        }
+        at
     }
 
     /// First event of the loop: tray, hotkeys and the helper threads are
@@ -616,23 +651,33 @@ impl App {
             self.eval("window.duoear&&window.duoear.openSetup&&window.duoear.openSetup()");
         }
 
-        // Level push, about 60 times a second while shown and running.
-        if self.shown != Shown::Hidden && self.ui_ready && now >= self.next_level {
-            self.next_level = now + LEVEL_EVERY;
-            match self.shared.level() {
-                Some(v) => {
+        self.push_level(now);
+    }
+
+    /// Level push, about 60 times a second while shown and running. Silence is
+    /// sent once: the page treats a level it has not heard of for a while as zero.
+    fn push_level(&mut self, now: Instant) {
+        if self.shown == Shown::Hidden || !self.ui_ready || now < self.next_level {
+            return;
+        }
+        self.next_level = now + LEVEL_EVERY;
+        match self.shared.level() {
+            Some(v) => {
+                // What "{v:.3}" would not print as 0.000.
+                let sound = v >= 0.0005;
+                if sound || self.level_active {
                     self.eval(&format!("window.duoear&&window.duoear.level({v:.3})"));
-                    self.level_active = true;
-                    self.icon_level(v, now);
                     self.level_pushes += 1;
-                    self.level_max = self.level_max.max(v);
                 }
-                None if self.level_active => {
-                    self.eval("window.duoear&&window.duoear.level(0)");
-                    self.level_active = false;
-                }
-                None => {}
+                self.level_active = sound;
+                self.icon_level(v, now);
+                self.level_max = self.level_max.max(v);
             }
+            None if self.level_active => {
+                self.eval("window.duoear&&window.duoear.level(0)");
+                self.level_active = false;
+            }
+            None => {}
         }
     }
 
@@ -851,19 +896,30 @@ impl App {
         self.picker_from = Some((devices.to_vec(), paired.to_vec(), transports.to_vec(), src.to_string()));
     }
 
-    /// How long the loop may sleep before the pump has to run again.
-    fn flow(&self) -> ControlFlow {
-        if self.exiting {
-            ControlFlow::Exit
-        } else if self.shown != Shown::Hidden && self.ui_ready && self.running {
-            ControlFlow::WaitUntil(self.next_level)
-        } else if self.shown != Shown::Hidden {
-            ControlFlow::WaitUntil(Instant::now() + if self.shown == Shown::Open { IDLE_POLL } else { IDLE_POLL / 5 })
+    /// When the loop has to run again if nothing wakes it.
+    fn deadline(&self) -> Option<Instant> {
+        if self.shown != Shown::Hidden {
+            let at = self.pump_at();
+            Some(if self.ui_ready && self.running { at.min(self.next_level) } else { at })
         } else if self.running {
             // Closed but playing: the icon moves, and a lost device is noticed.
-            ControlFlow::WaitUntil(if self.live { self.next_icon } else { self.last_status + HIDDEN_POLL })
+            Some(if self.live { self.next_icon } else { self.last_status + HIDDEN_POLL })
         } else {
-            ControlFlow::Wait
+            None
+        }
+    }
+
+    fn flow(&self) -> ControlFlow {
+        if self.exiting {
+            return ControlFlow::Exit;
+        }
+        let at = self.deadline();
+        match &self.alarm {
+            Some(alarm) => {
+                alarm.set(at);
+                ControlFlow::Wait
+            }
+            None => at.map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
         }
     }
 
