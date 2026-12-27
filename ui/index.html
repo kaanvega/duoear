@@ -49,8 +49,9 @@
   .gear.alert::after { content: ''; position: absolute; right: 0; top: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px #1d1d20; }
   .app.setup .gear { opacity: 0; visibility: hidden; }
   .app.setup .setcap { transform: translateX(34px); }                            /* into the room the gear leaves */
-  .app.prefs #keys .k.act:not(.down) .pip { background: #29292d; box-shadow: inset 0 1px 1px rgba(0,0,0,.7); }
-  .app.prefs #keys .k.act:not(.down) .t { color: #85858e; }
+  .app.prefs #keys .k.act:not(.down) .fg { opacity: .62; filter: none; }
+  .app.prefs #keys .k.act:not(.down) .rk { color: #b4b4bd; } .app.prefs #keys .k.act:not(.down) .rk svg { filter: none; }
+  .app.prefs #keys .k.act:not(.down) .t { color: #85858e; } .app.prefs #keys .k.act:not(.down) .val { color: #7d7d86; }
   .setcap { font-size: 13px; color: var(--mid); opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
   .app.setup .slide { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
   .app.setup .setcap { opacity: 1; visibility: visible; transition: opacity .2s .3s, visibility 0s .3s; }
@@ -96,23 +97,31 @@
   .padwrap { position: relative; flex: none; width: 100%; height: 82px; margin-top: 8px; }
   .pad { position: absolute; left: -4px; right: -4px; top: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); transition: opacity .2s .15s, visibility 0s .15s; }
   .k { display: flex; flex-direction: column; align-items: center; }
-  .pip { width: 5px; height: 5px; margin-bottom: 5px; border-radius: 50%; background: #29292d; box-shadow: inset 0 1px 1px rgba(0,0,0,.7); transition: background .15s, box-shadow .15s; }
-  .k.act .pip, .k.down .pip { background: var(--c); box-shadow: 0 0 8px var(--c); }
-  .well { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: #040405; box-shadow: inset 0 3px 6px #000, 0 1px 0 rgba(255,255,255,.1), 0 -1px 0 rgba(0,0,0,.8); }
-  .rk { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #2b2b30;
-    background: radial-gradient(circle at 50% 20%, #efeff2 0%, #d3d3d8 46%, #adadb4 100%);
-    box-shadow: 0 3px 0 #74747b, 0 6px 7px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -3px 4px rgba(0,0,0,.14);
-    transform: translateY(-2px); transition: transform .06s, box-shadow .06s, filter .15s; }
-  .rk:hover { filter: brightness(1.06); }
+  /* Dark caps. The line of light round a key is its value: the delay, a volume, the channel mode, or simply on. */
+  .well { position: relative; width: 52px; height: 52px; margin: 1px 0; border-radius: 50%; display: grid; place-items: center; background: #030304; box-shadow: inset 0 3px 6px #000, 0 1px 0 rgba(255,255,255,.1), 0 -1px 0 rgba(0,0,0,.8); }
+  .arc { position: absolute; left: -1px; top: -1px; width: 54px; height: 54px; overflow: visible; pointer-events: none; fill: none; stroke-width: 2.4; stroke-linecap: round; }
+  .bg { stroke: rgba(255,255,255,.085); }
+  .fg { stroke: var(--c); opacity: .62; transition: opacity .2s, stroke .2s; }
+  .k.act .fg, .k.down .fg { opacity: 1; filter: drop-shadow(0 0 3px var(--c)); }
+  .rk { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #b4b4bd;
+    background: radial-gradient(circle at 50% 8%, #4b4b53 0%, #2c2c31 46%, #1b1b1e 100%);
+    box-shadow: 0 2px 0 #08080a, 0 5px 7px rgba(0,0,0,.75), inset 0 1px 0 rgba(255,255,255,.24), inset 0 -2px 3px rgba(0,0,0,.4);
+    transform: translateY(-1px); transition: transform .06s, box-shadow .06s, color .15s, filter .15s; }
+  .rk:hover { filter: brightness(1.2); }
   .rk svg { pointer-events: none; }
-  .rk:active, .k.down .rk { transform: translateY(1px); box-shadow: 0 0 0 #74747b, 0 2px 3px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.8), inset 0 -2px 4px rgba(0,0,0,.22); }
-  #tik { color: #d94a06; }
-  .t { margin-top: 7px; font-size: 11.5px; line-height: 13px; color: #85858e; transition: color .15s; }
+  .rk:active, .k.down .rk { transform: translateY(1px); background: radial-gradient(circle at 50% 20%, #29292d 0%, #1c1c1f 60%, #171719 100%);
+    box-shadow: 0 1px 2px rgba(0,0,0,.7), inset 0 2px 4px rgba(0,0,0,.55), inset 0 -1px 0 rgba(255,255,255,.07); }
+  .k.act .rk, .k.down .rk { color: var(--c); }
+  .k.act .rk svg, .k.down .rk svg { filter: drop-shadow(0 0 3px var(--c)); }
+  .t { margin-top: 4px; font-size: 11.5px; line-height: 12px; color: #85858e; transition: color .15s; }
+  .val { font-size: 11px; line-height: 12px; color: #7d7d86; font-variant-numeric: tabular-nums; white-space: nowrap; transition: color .15s; }
   .k.act .t, .k.down .t { color: var(--hi); }
-  .k.dis .rk { opacity: .28; cursor: default; pointer-events: none; }
-  .k.dis .t { color: #4a4a51; }
-  @keyframes pipPulse { 0%, 100% { box-shadow: 0 0 3px var(--c); transform: scale(1); } 50% { box-shadow: 0 0 11px 2px var(--c); transform: scale(1.5); } }
-  .k.pulse .pip { animation: pipPulse 1.1s ease-in-out infinite; }
+  .k.act .val, .k.down .val { color: var(--c); }
+  #skeys .fg { opacity: 0; } #skeys .k.act .fg { opacity: 1; } #skeys .t { margin-top: 6px; }
+  .k.dis .rk { opacity: .32; cursor: default; pointer-events: none; }
+  .k.dis .bg { opacity: .5; } .k.dis .t { color: #4a4a51; }
+  @keyframes keyPulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+  #skeys .k.pulse .fg { animation: keyPulse 1.1s ease-in-out infinite; }
   .rk.nope { animation: nope .34s ease-out; }
 
   /* ---------- profile bar ---------- */
@@ -135,12 +144,12 @@
   @keyframes blink { from { opacity: 1; } to { opacity: .25; } }
 
   .app.off .pn { color: var(--mid); }
-  .app.off #keys .pip { background: #29292d !important; box-shadow: inset 0 1px 1px rgba(0,0,0,.7) !important; }
+  .app.off #keys .fg { opacity: 0; }
   .app.off .mark { background: #37373c; box-shadow: 0 0 0 1px rgba(0,0,0,.55); }
   .app.off .c i { background: #2a2a2e !important; box-shadow: none !important; animation: none; }
   .app.off .c.bad, .app.off .c { color: var(--low); }
-  .app.off #keys .t { color: var(--low) !important; }
-  .app.off #keys .rk { filter: brightness(.8); }
+  .app.off #keys .t { color: var(--low); } .app.off #keys .val { color: #56565e; }
+  .app.off #keys .rk { color: #5c5c64; filter: none; } .app.off #keys .rk svg { filter: none; }
 
   /* ---------- setup and settings: the display grows over the dial and the profile bar ---------- */
   .app.notrans, .app.notrans * { transition: none !important; }
@@ -743,7 +752,7 @@ const COL = { gec: '#3bd16f', sol: '#2d8cff', sag: '#ff7a2a', mod: '#ececf0' };
 const RGB = { gec: '59,209,111', sol: '45,140,255', sag: '255,122,42', mod: '236,236,240' };
 const AMBER = '#ffb020', AMBER_RGB = '255,176,32';
 const ui = { power: false, bootAt: performance.now(), locked: false, stereo: false, d: 0, leUnset: false, vl: 100, vr: 100, tick: false, busy: false,
-  mode: 'gec', modeAt: -1e9, sweep: -1e9, nopeAt: -1e9,
+  mode: 'gec', modeAt: -1e9, peek: false, peekAt: -1e9, sweep: -1e9, nopeAt: -1e9,
   left: { label: '', name: null, state: 'idle' }, right: { label: '', name: null, state: 'idle' }, sink: { label: '', name: null, state: 'idle' }, err: null,
   prefs: {},                             // the settings screen: { autostart, output, lowlat, source, sources, version }, null for what the platform does not have
   profiles: [], profile: null,           // the host's profile list and the id of the active profile (null: none yet)
@@ -758,26 +767,31 @@ const wake = () => { dirty = true; schedule(); };
 
 // ---------- keys ----------
 const svg = (d, w = 1.9, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-const key = (attr, label, title, color, d) => `<div class="k" style="--c: var(--${color})"><i class="pip"></i><span class="well"><button class="rk" ${attr} data-a="${label}">${svg(d)}</button></span><span class="t" data-t="${title}"></span></div>`;
+const RING = 'M27 4.4a22.6 22.6 0 1 1 0 45.2a22.6 22.6 0 1 1 0-45.2';
+const arc = (from, to) => {                                                      // degrees clockwise from the top
+  const p = (a) => { const r = (a - 90) * Math.PI / 180; return `${(27 + 22.6 * Math.cos(r)).toFixed(2)} ${(27 + 22.6 * Math.sin(r)).toFixed(2)}`; };
+  return `M${p(from)}A22.6 22.6 0 ${to - from > 180 ? 1 : 0} 1 ${p(to)}`;
+};
+const key = (attr, label, title, color, d, val = '<span class="val"></span>') => `<div class="k" style="--c: var(--${color})"><span class="well"><svg class="arc" viewBox="0 0 54 54" aria-hidden="true"><path class="bg" d="${RING}"/><path class="fg" d="${RING}"/><path class="fg"/></svg><button class="rk" ${attr} data-a="${label}">${svg(d)}</button></span><span class="t" data-t="${title}"></span>${val}</div>`;
 const G_L = '<path d="M8.8 5.5v13h7"/>', G_R = '<path d="M8.4 18.5v-13h4.3a3.6 3.6 0 0 1 0 7.2H8.4M12.7 12.7l3.5 5.8"/>';
 $('keys').innerHTML = key('data-m="gec"', 'Gecikme|Delay', 'Gecikme|Delay', 'green', '<path d="M6 5.5v13M18 5.5v13M9.5 12h5.5M12.6 9.2l2.8 2.8-2.8 2.8"/>')
   + key('data-m="sol"', 'Sol kulak sesi|Left ear volume', 'Sol|Left', 'blue', G_L) + key('data-m="sag"', 'Sağ kulak sesi|Right ear volume', 'Sağ|Right', 'orange', G_R)
-  + key('data-m="mod"', 'Kanal|Channel', 'Kanal|Channel', 'white', '<circle cx="9.3" cy="12" r="5.3"/><circle cx="14.7" cy="12" r="5.3"/>')
+  + key('id="chan"', 'Kanal|Channel', 'Kanal|Channel', 'white', '<circle cx="9.3" cy="12" r="5.3"/><circle cx="14.7" cy="12" r="5.3"/>')
   + key('id="tik"', 'Test tıkı|Test tick', 'Tık|Tick', 'orange', '<circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/><path d="M7.2 6.8a7.3 7.3 0 0 0 0 10.4M16.8 6.8a7.3 7.3 0 0 1 0 10.4"/>')
-  + key('id="lock"', 'Gecikmeyi kilitle|Lock the delay', 'Kilit|Lock', 'white', '<rect x="6.2" y="10.8" width="11.6" height="8" rx="1.8"/><path d="M9 10.8V8.2a3 3 0 0 1 6 0v2.6"/>');
-$('skeys').innerHTML = key('id="sk-sol" data-s="sol"', 'Sol kulağı göster|Show the left ear', 'Sol|Left', 'blue', G_L) + key('id="sk-sag" data-s="sag"', 'Sağ kulağı göster|Show the right ear', 'Sağ|Right', 'orange', G_R)
-  + key('id="sk-yeni" data-s="yeni"', 'Yeni profil|New profile', 'Yeni|New', 'white', '<path d="M12 6v12M6 12h12"/>')
-  + key('id="sk-sil" data-s="sil"', 'Profili sil|Delete the profile', 'Sil|Delete', 'white', '<path d="M6 7.5h12M9.5 7.5V5.5h5v2M8 7.5l.8 11h6.4l.8-11M10.6 11v5M13.4 11v5"/>')
-  + key('id="sk-vazgec" data-s="vazgec"', 'Vazgeç|Cancel', 'Vazgeç|Cancel', 'white', '<path d="M7 7l10 10M17 7L7 17"/>')
-  + key('id="sk-kaydet" data-s="kaydet"', 'Kaydet|Save', 'Kaydet|Save', 'green', '<path d="M6 12.5l4 4 8-9"/>');
+  + key('id="lock"', 'Gecikmeyi kilitle|Lock the delay', 'Kilit|Lock', 'white', '<rect x="6.2" y="10.8" width="11.6" height="8" rx="1.8"/><path class="shackle"/>');
+const skey = (...a) => key(...a, '');                                             // the setup keys have no value to show
+$('skeys').innerHTML = skey('id="sk-sol" data-s="sol"', 'Sol kulağı göster|Show the left ear', 'Sol|Left', 'blue', G_L) + skey('id="sk-sag" data-s="sag"', 'Sağ kulağı göster|Show the right ear', 'Sağ|Right', 'orange', G_R)
+  + skey('id="sk-yeni" data-s="yeni"', 'Yeni profil|New profile', 'Yeni|New', 'white', '<path d="M12 6v12M6 12h12"/>')
+  + skey('id="sk-sil" data-s="sil"', 'Profili sil|Delete the profile', 'Sil|Delete', 'white', '<path d="M6 7.5h12M9.5 7.5V5.5h5v2M8 7.5l.8 11h6.4l.8-11M10.6 11v5M13.4 11v5"/>')
+  + skey('id="sk-vazgec" data-s="vazgec"', 'Vazgeç|Cancel', 'Vazgeç|Cancel', 'white', '<path d="M7 7l10 10M17 7L7 17"/>')
+  + skey('id="sk-kaydet" data-s="kaydet"', 'Kaydet|Save', 'Kaydet|Save', 'green', '<path d="M6 12.5l4 4 8-9"/>');
 
-// One dial, four parameters. `per` is dial degrees per unit.
+// One dial, three parameters. `per` is dial degrees per unit.
 const acc = { v: 0, mode: '' };
 const MODES = {
   gec: { label: 'Gecikme|Delay', unit: 'milisaniye|milliseconds', min: -500, max: 500, per: 0.6, step: 1, get: () => ui.d, set: (v) => { const n = clamp(Math.round(v), -500, 500); if (n !== ui.d) { ui.d = n; send('offset:' + n); touch('offset'); } }, angle: () => ui.d * 0.6 },
   sol: { label: 'Sol kulak sesi|Left ear volume', unit: 'yüzde|percent', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vl, set: (v) => { const n = Math.round(v); if (n !== ui.vl) { ui.vl = n; send('vol:L:' + n); touch('volL'); } }, angle: () => -135 + ui.vl * 1.35 },
   sag: { label: 'Sağ kulak sesi|Right ear volume', unit: 'yüzde|percent', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vr, set: (v) => { const n = Math.round(v); if (n !== ui.vr) { ui.vr = n; send('vol:R:' + n); touch('volR'); } }, angle: () => -135 + ui.vr * 1.35 },
-  mod: { label: 'Kanal|Channel', unit: '', min: 0, max: 1, per: 90, step: 1, get: () => +ui.stereo, set: (v) => { const st = v >= 0.5; if (st !== ui.stereo) { ui.stereo = st; send('stereo:' + +st); touch('stereo'); } }, angle: () => (ui.stereo ? 45 : -45) },
 };
 
 // Fixed text carries both languages: data-t="Türkçe|English" for the content, data-a for the label.
@@ -786,6 +800,7 @@ function relabel() {
   document.documentElement.lang = lang;
   for (const e of document.querySelectorAll('[data-t]')) e.textContent = both(e.dataset.t);
   for (const e of document.querySelectorAll('[data-a]')) e.setAttribute('aria-label', both(e.dataset.a));
+  for (const c of KEYS) c.was = '';                                              // their labels carry the value too: sync() writes them again
   $('gear').title = both($('gear').dataset.a);
 }
 
@@ -866,16 +881,27 @@ function env(ago) { const t = NOW - ago; for (let i = hist.length - 1; i >= 0; i
 
 // ---------- controls ----------
 function setMode(m) {
+  unpeek();
   if (!ui.power || m === ui.mode) return;
   ui.mode = m; ui.modeAt = performance.now(); sync(true);
 }
+// The channel has two positions, so its key simply flips it. The display shows the result for a moment; the dial stays with its parameter.
+let peekTimer = 0;
+const shown = () => (ui.peek ? 'mod' : ui.mode);
+function toggleChan() {
+  if (!ui.power) return; ui.stereo = !ui.stereo; send('stereo:' + +ui.stereo); touch('stereo');
+  if (!ui.peek) { ui.peek = true; ui.peekAt = performance.now(); }
+  clearTimeout(peekTimer); peekTimer = setTimeout(unpeek, 1700); sync();
+}
+function unpeek() { clearTimeout(peekTimer); if (!ui.peek) return; ui.peek = false; ui.peekAt = performance.now(); sync(); }
 function toggleLock() {
-  if (!ui.power) return; ui.locked = !ui.locked; send('lock:' + +ui.locked); touch('locked');
+  if (!ui.power) return; unpeek(); ui.locked = !ui.locked; send('lock:' + +ui.locked); touch('locked');
   if (ui.locked) { ui.sweep = performance.now(); if (ui.mode !== 'gec') { ui.mode = 'gec'; ui.modeAt = performance.now(); } }
   sync(true);
 }
 function toggleTick() { if (!ui.power) return; ui.tick = !ui.tick; send('tick:' + +ui.tick); touch('tick'); sync(); }
 function togglePower() {
+  unpeek();
   ui.power = !ui.power; send('power:' + +ui.power); touch('power');
   if (ui.power) ui.bootAt = performance.now(); else if (ui.tick) { ui.tick = false; touch('tick'); }
   sync();
@@ -886,14 +912,30 @@ function nope() {
 }
 function turn(dv, drag) {
   if (!ui.power) return;
+  unpeek();
   if (ui.mode === 'gec' && ui.locked) { nope(); return; }
-  const m = MODES[ui.mode], was = +ui.stereo;
+  const m = MODES[ui.mode];
   if (!drag || acc.mode !== ui.mode) { acc.v = m.get(); acc.mode = ui.mode; }  // also when a key changed the mode in the middle of a drag
   acc.v = clamp(acc.v + dv, m.min, m.max);
   m.set(acc.v);
-  // The channel switch has two positions: it springs across, then needs a real turn back to flip again.
-  const flip = ui.mode === 'mod' && +ui.stereo !== was; if (flip) acc.v = +ui.stereo;
-  sync(flip);
+  sync();
+}
+// The light round each key and the word under it.
+const KEYS = [...document.querySelectorAll('#keys .k')].map((k) => { const [bg, a, b] = k.querySelectorAll('path'); return { bg, a, b, rk: k.querySelector('.rk'), val: k.querySelector('.val'), was: '' }; });
+const SWEEP = arc(-135, 135), shackle = $('lock').querySelector('.shackle');
+function paintKeys() {
+  const pc = (v) => T(`%${v}`, `${v}%`), vol = (v) => (v > 0 ? arc(-135, -135 + v * 1.35) : ''), d = ui.d * 0.6;
+  const set = (i, bg, a, val, b = '') => {
+    const c = KEYS[i], k = [bg, a, b, val, lang].join(); if (k === c.was) return; c.was = k;
+    c.bg.setAttribute('d', bg); c.a.setAttribute('d', a); c.b.setAttribute('d', b); c.val.textContent = val; c.rk.setAttribute('aria-label', `${both(c.rk.dataset.a)}, ${val}`);
+  };
+  set(0, RING, d === 0 ? arc(-3, 3) : d > 0 ? arc(0, d) : arc(d, 0), `${ui.d} ms`);
+  set(1, SWEEP, vol(ui.vl), pc(ui.vl)); set(2, SWEEP, vol(ui.vr), pc(ui.vr));
+  if (ui.stereo) set(3, RING, arc(190, 350), 'Stereo', arc(10, 170)); else set(3, RING, RING, 'Mono');
+  KEYS[3].a.style.stroke = ui.stereo ? 'var(--blue)' : ''; KEYS[3].b.style.stroke = ui.stereo ? 'var(--orange)' : '';
+  set(4, RING, ui.tick ? RING : '', ui.tick ? T('Çalıyor', 'Playing') : T('Kapalı', 'Off'));
+  set(5, RING, ui.locked ? RING : '', ui.locked ? T('Kilitli', 'Locked') : T('Serbest', 'Free'));
+  shackle.setAttribute('d', ui.locked ? 'M9 10.8V8.2a3 3 0 0 1 6 0v2.6' : 'M9 10.8V6.6a3 3 0 0 1 5.8-1');
 }
 function sync(anim) {
   wake();
@@ -903,9 +945,10 @@ function sync(anim) {
   app.style.setProperty('--mc', ui.mode === 'gec' && ui.locked ? COL.mod : COL[ui.mode]);
   document.querySelectorAll('#keys .k').forEach((k) => {
     const b = k.querySelector('.rk');
-    k.classList.toggle('act', b.dataset.m === ui.mode);
+    k.classList.toggle('act', b.id === 'chan' ? ui.peek : b.dataset.m === ui.mode);
     k.classList.toggle('down', (b.id === 'tik' && ui.tick) || (b.id === 'lock' && ui.locked));
   });
+  paintKeys();
   const p = $('pwr'); p.classList.toggle('on', ui.power); p.setAttribute('aria-checked', String(ui.power)); $('pwrt').textContent = ui.power ? T('Açık', 'On') : T('Kapalı', 'Off');
   for (const [k, e, side] of [['L', ui.left], ['R', ui.right]]) {
     const abs = isAbs(e), side = sideOf(k), c = $('c' + k), t = $('c' + k + 't');
@@ -917,12 +960,12 @@ function sync(anim) {
   $('pn').textContent = ap ? ap.name : T('Kurulum', 'Setup'); $('pbar').setAttribute('aria-label', T(`Profil: ${ap ? ap.name : 'yok'}. Kurulumu aç`, `Profile: ${ap ? ap.name : 'none'}. Open setup`));
   renderPrefs();
   knob.setAttribute('aria-label', both(m.label)); knob.setAttribute('aria-valuemin', m.min); knob.setAttribute('aria-valuemax', m.max); knob.setAttribute('aria-valuenow', m.get());
-  knob.setAttribute('aria-valuetext', ui.mode === 'mod' ? (ui.stereo ? 'Stereo' : 'Mono') : `${m.get()} ${both(m.unit)}`);
+  knob.setAttribute('aria-valuetext', `${m.get()} ${both(m.unit)}`);
 }
 
 let last = null;
 const angAt = (e) => { const r = knob.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
-knob.addEventListener('pointerdown', (e) => { if (!ui.power || e.button !== 0) return; last = angAt(e); acc.v = MODES[ui.mode].get(); acc.mode = ui.mode; knob.setPointerCapture(e.pointerId); knob.classList.add('grab'); });
+knob.addEventListener('pointerdown', (e) => { if (!ui.power || e.button !== 0) return; unpeek(); last = angAt(e); acc.v = MODES[ui.mode].get(); acc.mode = ui.mode; knob.setPointerCapture(e.pointerId); knob.classList.add('grab'); });
 knob.addEventListener('pointermove', (e) => {
   if (last === null) return; const a = angAt(e); let da = a - last; if (da > 180) da -= 360; if (da < -180) da += 360; last = a;
   turn(da / MODES[ui.mode].per, true);
@@ -935,9 +978,9 @@ $('cls').addEventListener('click', () => send('win:close'));
 app.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('button, .knob, .sv, .pv-body')) send('win:drag'); });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
-$('keys').addEventListener('click', (e) => { const b = e.target.closest('.rk'); if (!b) return; if (b.dataset.m) { closePrefs(); setMode(b.dataset.m); } else if (b.id === 'tik') toggleTick(); else { closePrefs(); toggleLock(); } });
+$('keys').addEventListener('click', (e) => { const b = e.target.closest('.rk'); if (!b) return; if (b.dataset.m) { closePrefs(); setMode(b.dataset.m); } else if (b.id === 'tik') toggleTick(); else { closePrefs(); if (b.id === 'chan') toggleChan(); else toggleLock(); } });
 $('pwr').addEventListener('click', togglePower);
-// Arrow keys turn the dial, 1-4 pick the parameter, T ticks, L locks, Esc hides the window. While the setup screen is open the keys belong to it (setupKey).
+// Arrow keys turn the dial, 1-3 pick the parameter, 4 flips the channel, T ticks, L locks, Esc hides the window. While the setup screen is open the keys belong to it (setupKey).
 document.addEventListener('keydown', (e) => {
   if (su.open) { setupKey(e); return; }
   if (pf.open) { if (e.key === 'Escape' && !e.repeat) { closePrefs(); e.preventDefault(); } return; }   // the rest is plain Tab and Space
@@ -945,7 +988,8 @@ document.addEventListener('keydown', (e) => {
   if (k === 'ArrowRight' || k === 'ArrowUp') turn(MODES[ui.mode].step * mul);
   else if (k === 'ArrowLeft' || k === 'ArrowDown') turn(-MODES[ui.mode].step * mul);
   else if (e.ctrlKey || e.altKey || e.metaKey) used = false;
-  else if (k.length === 1 && '1234'.includes(k)) setMode(['gec', 'sol', 'sag', 'mod'][+k - 1]);
+  else if (k.length === 1 && '123'.includes(k)) setMode(['gec', 'sol', 'sag'][+k - 1]);
+  else if (k === '4') { if (!e.repeat) toggleChan(); }
   else if (k === 't' || k === 'T') { if (!e.repeat) toggleTick(); }            // a held key must not flicker
   else if (k === 'l' || k === 'L') { if (!e.repeat) toggleLock(); }
   else if (k === 'Escape' && !e.repeat) send('win:close');       // a held Esc that just closed setup must not hide too
@@ -1146,7 +1190,7 @@ function renderKeys() {
   const set = (s, o) => { const b = $('sk-' + s), k = b.closest('.k'); b.disabled = !!o.dis; k.classList.toggle('dis', !!o.dis); k.classList.toggle('act', !!o.act); k.classList.toggle('pulse', !!o.pulse); };
   set('sol', { act: su.ear === 'L' }); set('sag', { act: su.ear === 'R' });
   set('yeni', { dis: su.first || su.draft.length >= MAX_PROFILES }); set('sil', { dis: su.first || su.draft.length < 2 }); set('vazgec', { dis: su.first });
-  set('kaydet', { act: ok, pulse: ok && su.guide });                            // the pip lights when saving is possible, and pulses when it is the next thing to do
+  set('kaydet', { act: ok, pulse: ok && su.guide });                            // the ring lights when saving is possible, and pulses when it is the next thing to do
 }
 function refresh() {
   if (!su.open) return;
@@ -1361,7 +1405,7 @@ function drawHead(now) {
   head.t = clamp(head.t + (su.open ? 1 : -1) * dt / 0.5, 0, 1); const t = ease(head.t);
   const v = h.view, L = h.look, tiny = card.on; v.x = mix(MAIN.x, BIG.x + Math.sin(head.yaw) * 13, t); v.y = mix(MAIN.y, BIG.y, t); v.h = mix(MAIN.h, BIG.h, t); if (tiny) Object.assign(v, TINY);
   // pose: a spring towards the ear in view; a drag turns it freely and it comes back a little later
-  const see = tiny ? card.ear : su.open ? drag.over || su.ear : ui.mode === 'sol' ? 'L' : ui.mode === 'sag' ? 'R' : null, amt = su.open || tiny ? TURN : 0.62;
+  const see = tiny ? card.ear : su.open ? drag.over || su.ear : shown() === 'sol' ? 'L' : shown() === 'sag' ? 'R' : null, amt = su.open || tiny ? TURN : 0.62;
   let goal = su.open && su.introHold ? Math.PI : see === 'L' ? amt : see === 'R' ? -amt : 0, gp = 0.06;
   if (!ui.power && !su.open) goal = 0;
   if (su.open && !see && !su.introHold) goal += Math.sin(now / 2600) * 0.1;
@@ -1387,9 +1431,9 @@ function drawHead(now) {
   const boot = tiny ? (card.dim ? 0.3 : 1) : pf.open ? 0 : ui.power ? clamp((age - 0.1) / 0.5, 0, 1) : 0.2, dimTo = mix(boot, 1, t); head.dim += (dimTo - head.dim) * Math.min(1, dt * 12); L.dim = head.dim;
   L.line = tiny ? 0.8 : mix(0.95, 1.1, t); L.grid = tiny ? 0 : mix(0.026, 0.055, t);
   // sound runs over the surface; still while the test tick is on, because then the user listens
-  const mono = ui.mode === 'mod' && !ui.stereo && !su.open, quiet = !ui.power || (ui.tick && ui.mode === 'gec') || su.open;
+  const view = shown(), mono = view === 'mod' && !ui.stereo && !su.open, quiet = !ui.power || (ui.tick && view === 'gec') || su.open;
   L.colL = mono ? COL.mod : COL.sol; L.colR = mono ? COL.mod : COL.sag;
-  L.gainL = quiet || !okL || ui.mode === 'sag' ? 0 : Math.min(1.4, ui.vl / 100); L.gainR = quiet || !okR || ui.mode === 'sol' ? 0 : Math.min(1.4, ui.vr / 100);
+  L.gainL = quiet || !okL || view === 'sag' ? 0 : Math.min(1.4, ui.vl / 100); L.gainR = quiet || !okR || view === 'sol' ? 0 : Math.min(1.4, ui.vr / 100);
   let sound = 0; if (L.gainL || L.gainR) for (let i = 0; i < 32; i++) { L.env[i] = env(i * 13); sound = Math.max(sound, L.env[i]); } else L.env.fill(0);
   L.pingL = pingAt(now, head.ping.L); L.pingR = pingAt(now, head.ping.R);
   if (now - head.drawn < 13 && !head.grab) return true;                         // 60 pictures a second are enough, whatever the screen does
@@ -1447,10 +1491,9 @@ function printScale(rg, m) {
   rg.clearRect(0, 0, 352, 352); rg.lineWidth = 1.2; rg.lineCap = 'butt'; rg.font = `500 13px ${FONT}`; rg.textAlign = 'center'; rg.textBaseline = 'middle';
   const pt = (deg, r) => { const a = (deg - 90) * Math.PI / 180; return [RC + Math.cos(a) * r, RC + Math.sin(a) * r]; };
   const tick = (deg, major) => { rg.strokeStyle = major ? '#73737d' : '#3e3e45'; rg.beginPath(); rg.moveTo(...pt(deg, 127)); rg.lineTo(...pt(deg, major ? 132 : 130)); rg.stroke(); };
-  const lab = (deg, s, on) => { rg.fillStyle = on ? '#f1f1f4' : '#8b8b94'; rg.fillText(s, ...pt(deg, 142 + 8 * Math.abs(Math.sin(deg * Math.PI / 180)))); };
+  const lab = (deg, s) => { rg.fillStyle = '#8b8b94'; rg.fillText(s, ...pt(deg, 142 + 8 * Math.abs(Math.sin(deg * Math.PI / 180)))); };
   // The delay is symmetric: the scale runs clockwise for a delay >= 0 (right ear waits) and counter-clockwise for a delay < 0 (left ear waits).
   if (m === 'gec') { const sg = ui.d < 0 ? -1 : 1; for (let ms = 0; ms <= 500; ms += 25) tick(sg * ms * 0.6, ms % 100 === 0); for (let ms = 0; ms <= 500; ms += 100) lab(sg * ms * 0.6, ms && sg < 0 ? '-' + ms : String(ms)); }
-  else if (m === 'mod') { lab(-42, 'Mono', !ui.stereo); lab(42, 'Stereo', ui.stereo); }
   else { for (let v = 0; v <= 200; v += 10) tick(-135 + v * 1.35, v % 50 === 0); for (let v = 0; v <= 200; v += 50) lab(-135 + v * 1.35, String(v)); }
 }
 const cols = new Array(N), als = new Float32Array(N), BOOT = 0.75, LAP = ['gec', 'sol', 'sag', 'mod'];
@@ -1477,16 +1520,16 @@ function spill(c) {
 // Returns true while it needs further frames.
 function drawRing(now) {
   const m = ui.mode, fade = clamp((now - ui.modeAt) / 260, 0, 1), d = ui.d, ad = Math.abs(d), s = d < 0 ? -1 : 1;
-  const lv = Math.min(1, ui.vl / 120), rv = Math.min(1, ui.vr / 120), lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs;   // with either ear gone, the other plays undelayed
+  const lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs;   // with either ear gone, the other plays undelayed
   // Motion shows the sound, never the delay: both ears use the level of this instant. While the test tick is on, the delay screen is for listening and does not move.
   const quiet = ui.tick && m === 'gec', e0 = quiet ? 0 : env(0), eL = lAbs ? 0 : e0, eR = rAbs ? 0 : e0;
   const sweep = (now - ui.sweep) / 700, blink = 0.5 + 0.5 * Math.sin(now / 260), bs = (now - ui.bootAt) / 1000, bf = clamp((bs - BOOT) / 0.25, 0, 1);
-  const lvNow = !ui.power ? 0 : m === 'sol' ? eL : m === 'sag' ? eR : m === 'mod' ? Math.max(eL, eR) : e0;
+  const lvNow = !ui.power ? 0 : m === 'sol' ? eL : m === 'sag' ? eR : e0;
   const amber = !live && m === 'gec', more = fade < 1 || (ui.power && (bs <= 1.2 || sweep < 1 || amber));
-  const k = [m, d, ui.vl, ui.vr, ui.stereo, ui.power, ui.locked, live, fade, bf, lvNow.toFixed(2), sweep < 1 ? sweep : 1, amber ? blink.toFixed(2) : 0].join();
+  const k = [m, d, ui.vl, ui.vr, ui.power, ui.locked, live, fade, bf, lvNow.toFixed(2), sweep < 1 ? sweep : 1, amber ? blink.toFixed(2) : 0].join();
   if (k === ringKey && bs > 1.2) return more; ringKey = k;                      // nothing changed: keep the picture
   rg.clearRect(0, 0, 352, 352);
-  const sk = m + (m === 'gec' ? ui.d < 0 : m === 'mod' ? ui.stereo : '');
+  const sk = m + (m === 'gec' ? ui.d < 0 : '');
   if (sk !== scaleKey) { scaleKey = sk; printScale(sg, m); }
   rg.globalAlpha = (ui.power ? 1 : 0.55) * (0.3 + 0.7 * fade); rg.drawImage(scaleCv, 0, 0, 352, 352); rg.globalAlpha = 1;
   for (let i = 0; i < N; i++) {
@@ -1508,11 +1551,6 @@ function drawRing(now) {
           else { c = RGB.gec; a = 0.24 + 0.72 * e; }
         }
         if (ui.locked && sweep < 1) { const w = Math.max(0, 1 - Math.abs((deg + 180) / 360 - sweep) * 7); if (w > a) { c = RGB.mod; a = w; } }
-      }
-    } else if (m === 'mod') {
-      if (Math.abs(deg) <= 100) {
-        if (!ui.stereo) { c = RGB.mod; a = 0.24 + 0.76 * Math.max(eL * lv, eR * rv); }
-        else if (Math.abs(deg) > 5) { c = deg < 0 ? RGB.sol : RGB.sag; a = 0.24 + 0.76 * (deg < 0 ? eL * lv : eR * rv); }
       }
     } else {
       const v = m === 'sol' ? ui.vl : ui.vr, end = -135 + v * 1.35;
@@ -1639,8 +1677,8 @@ function drawOled(now) {
   if (head.t >= 1) return moving;
   if (!ui.power) { text(T('Kapalı', 'Off'), 16, 74, 26, 'rgba(236,236,240,.5)', 'left', 300); text(T('Ses normal çalıyor', 'Sound plays as usual'), 16, 98, 13, 'rgba(236,236,240,.42)'); return moving; }
   const bt = (now - ui.bootAt) / 1000; if (bt < BOOT) { boot(bt / BOOT); return true; }
-  const bf = clamp((bt - BOOT) / 0.25, 0, 1), m = ui.mode, d = ui.d, ad = Math.abs(d), lv = Math.min(1.3, ui.vl / 100), rv = Math.min(1.3, ui.vr / 100);
-  const lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs, k = clamp((now - ui.modeAt) / 220, 0, 1), A = bf * k;
+  const bf = clamp((bt - BOOT) / 0.25, 0, 1), m = shown(), d = ui.d, ad = Math.abs(d), lv = Math.min(1.3, ui.vl / 100), rv = Math.min(1.3, ui.vr / 100);
+  const lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs, k = clamp((now - Math.max(ui.modeAt, ui.peekAt)) / 220, 0, 1), A = bf * k;
   const lock = m === 'gec' && ui.locked, c = lock ? COL.mod : COL[m];
   og.globalAlpha = A; og.save(); og.translate((1 - k) * (1 - k) * -10, 0);
   // title, number, words

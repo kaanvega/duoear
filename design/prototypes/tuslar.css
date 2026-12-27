@@ -1,0 +1,75 @@
+/* Key concepts on top of the real UI. html[data-v] picks one: a = live keys, b = shape follows function, c = no modes. */
+
+/* ---------- A: dark caps, a light ring round each one shows its value ---------- */
+[data-v=a] #keys .pip { display: none; }
+[data-v=a] #keys .well { position: relative; width: 52px; height: 52px; margin: 1px 0; background: #030304; }
+[data-v=a] #keys .arc { position: absolute; left: -1px; top: -1px; width: 54px; height: 54px; pointer-events: none; overflow: visible; }
+[data-v=a] #keys .arc path { fill: none; stroke-width: 2.4; stroke-linecap: round; }
+[data-v=a] #keys .arc .bg { stroke: rgba(255,255,255,.085); }
+[data-v=a] #keys .arc .fg { stroke: var(--c); opacity: .62; transition: opacity .2s, stroke .2s; }
+[data-v=a] #keys .act .arc .fg, [data-v=a] #keys .down .arc .fg { opacity: 1; filter: drop-shadow(0 0 3px var(--c)); }
+[data-v=a] #keys .rk { width: 38px; height: 38px; color: #b4b4bd; transform: translateY(-1px);
+  background: radial-gradient(circle at 50% 8%, #4b4b53 0%, #2c2c31 46%, #1b1b1e 100%);
+  box-shadow: 0 2px 0 #08080a, 0 5px 7px rgba(0,0,0,.75), inset 0 1px 0 rgba(255,255,255,.24), inset 0 -2px 3px rgba(0,0,0,.4); transition: transform .06s, box-shadow .06s, color .15s, filter .15s; }
+[data-v=a] #keys .rk:hover { filter: brightness(1.2); }
+[data-v=a] #keys .rk:active, [data-v=a] #keys .down .rk { transform: translateY(1px); box-shadow: 0 1px 2px rgba(0,0,0,.7), inset 0 2px 4px rgba(0,0,0,.55), inset 0 -1px 0 rgba(255,255,255,.07); background: radial-gradient(circle at 50% 20%, #29292d 0%, #1c1c1f 60%, #171719 100%); }
+[data-v=a] #keys .act .rk, [data-v=a] #keys .down .rk { color: var(--c); }
+[data-v=a] #keys .act .rk svg, [data-v=a] #keys .down .rk svg { filter: drop-shadow(0 0 calc(2px + var(--beat, 0) * 5px) var(--c)); }
+[data-v=a] #keys .t { margin-top: 4px; line-height: 12px; }
+[data-v=a] #keys .val { font-size: 11px; line-height: 12px; color: #6d6d76; font-variant-numeric: tabular-nums; white-space: nowrap; }
+[data-v=a] #keys .act .val, [data-v=a] #keys .down .val { color: var(--c); }
+[data-v=a] .app.off #keys .fg { opacity: 0; } [data-v=a] .app.off #keys .rk { color: #5c5c64; } [data-v=a] .app.off #keys .val { color: #4a4a51; }
+
+/* ---------- B: a sliding selector for what the dial turns, and a different shape for everything else ---------- */
+[data-v=b] #keys, [data-v=c] #keys { display: block; left: 0; right: 0; height: 82px; }
+.bk { position: absolute; top: 9px; padding: 0; border: 0; background: none; cursor: pointer; color: #9d9da6; }
+.lb { position: absolute; top: 65px; font-size: 11.5px; line-height: 13px; color: #85858e; text-align: center; white-space: nowrap; pointer-events: none; transition: color .15s; }
+.lb.on { color: var(--hi); }
+.rail { position: absolute; left: 0; top: 8px; width: 174px; height: 48px; border-radius: 24px; background: #040405; box-shadow: inset 0 3px 7px #000, 0 1px 0 rgba(255,255,255,.12), 0 -1px 0 rgba(0,0,0,.8); touch-action: none; cursor: pointer; }
+.rail .car { position: absolute; left: 4px; top: 4px; width: 54px; height: 39px; border-radius: 20px; background: linear-gradient(#f0f0f3, #cfcfd5 52%, #a9a9b1);
+  box-shadow: 0 2px 0 #74747b, 0 5px 8px rgba(0,0,0,.8), inset 0 1px 0 #fff, inset 0 -2px 3px rgba(0,0,0,.14); transition: transform .28s var(--spring); }
+.rail.drag .car { transition: none; }
+.rail .car::after { content: ''; position: absolute; left: 50%; bottom: 5px; width: 14px; height: 3px; margin-left: -7px; border-radius: 2px; background: var(--c); transition: background .2s; }
+.rail button { position: absolute; top: 0; width: 56px; height: 46px; padding: 0 0 5px; border: 0; background: none; color: #7e7e87; display: grid; place-items: center; cursor: pointer; transition: color .15s; }
+.rail button:hover { color: #d6d6dc; } .rail button.on { color: #242428; }
+.wl { position: absolute; background: #040405; box-shadow: inset 0 3px 6px #000, 0 1px 0 rgba(255,255,255,.1), 0 -1px 0 rgba(0,0,0,.8); display: grid; place-items: center; }
+.pc { border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; transition: transform .06s, box-shadow .06s, filter .15s; }
+.pc:hover { filter: brightness(1.08); }
+.sq { width: 40px; height: 40px; border-radius: 12px; color: #2b2b30; background: linear-gradient(#efeff2, #d0d0d6 50%, #aeaeb5); transform: translateY(-2px);
+  box-shadow: 0 3px 0 #74747b, 0 6px 7px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -3px 4px rgba(0,0,0,.12); }
+.sq:active { transform: translateY(1px); box-shadow: 0 0 0 #74747b, 0 2px 3px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.8); }
+.sq circle { transition: cx .28s var(--spring), fill .2s; }
+.or { width: 42px; height: 42px; border-radius: 50%; color: #fff4ec; background: radial-gradient(circle at 50% 14%, #ff9a5c 0%, #f4681c 48%, #c9480a 100%); transform: translateY(-2px);
+  box-shadow: 0 3px 0 #7c2c05, 0 6px 8px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.5), inset 0 -3px 4px rgba(90,25,0,.25); }
+.or:active, .or.on { transform: translateY(1px); box-shadow: 0 0 0 #7c2c05, 0 0 calc(6px + var(--beat, 0) * 16px) rgba(255,122,42,.75), inset 0 1px 0 rgba(255,255,255,.35), inset 0 2px 4px rgba(90,25,0,.3); }
+.latch { left: 301px; top: 5px; width: 30px; height: 54px; border-radius: 15px; background: #040405; box-shadow: inset 0 3px 6px #000, 0 1px 0 rgba(255,255,255,.1), 0 -1px 0 rgba(0,0,0,.8); overflow: hidden; transition: background .2s; }
+.latch i { position: absolute; left: 3px; top: 3px; width: 24px; height: 28px; border-radius: 12px; display: grid; place-items: center; color: #2b2b30; background: linear-gradient(#ededf0, #c4c4ca 50%, #a4a4ab); box-shadow: 0 2px 4px rgba(0,0,0,.75), inset 0 1px 0 #fff; transition: transform .2s var(--spring); }
+.latch::before { content: ''; position: absolute; left: 12px; top: 9px; width: 6px; height: 6px; border-radius: 50%; background: var(--white); box-shadow: 0 0 8px #fff; opacity: 0; transition: opacity .15s; }
+.latch.on i { transform: translateY(20px); } .latch.on::before { opacity: 1; }
+.latch.nope i, .lk.nope i { animation: nope .34s ease-out; }
+.app.off #keys .car::after { background: #8d8d95; } .app.off #keys :is(.car, .pc, .latch i, .cap2) { filter: brightness(.72) saturate(.5); } .app.off #keys .lb { color: var(--low); }
+
+/* ---------- C: the dial is always the delay; both volumes have their own fader; the tick sits in the dial ---------- */
+.fd { position: absolute; top: 0; width: 158px; height: 42px; touch-action: none; cursor: pointer; }
+.fd.L { left: 0; --c: var(--blue); } .fd.R { right: 0; --c: var(--orange); }
+.fd .cp { display: flex; justify-content: space-between; padding: 0 3px; font-size: 11.5px; line-height: 13px; color: #85858e; } .fd .cp b { font-weight: 400; color: #b9b9c1; font-variant-numeric: tabular-nums; }
+.fd.hot .cp, .fd.hot .cp b { color: var(--c); }
+.fd .tr2 { position: absolute; left: 0; right: 0; top: 17px; height: 22px; border-radius: 11px; background: #040405; box-shadow: inset 0 2px 5px #000, 0 1px 0 rgba(255,255,255,.12), 0 -1px 0 rgba(0,0,0,.8); }
+.fd .leds { position: absolute; left: 16px; right: 16px; top: 9.5px; height: 3px; display: flex; justify-content: space-between; } .fd .leds i { width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,.1); }
+.fd .leds i.lit { background: var(--c); opacity: .55; } .fd .leds i.hit { opacity: 1; box-shadow: 0 0 5px var(--c); }
+.fd .leds i.mid:not(.lit) { background: rgba(255,255,255,.42); }
+.cap2 { position: absolute; left: 0; top: -2px; width: 32px; height: 25px; border-radius: 9px; background: linear-gradient(90deg, #a9a9b1, #ededf0 24%, #d6d6db 50%, #ededf0 76%, #a4a4ab); box-shadow: 0 3px 6px rgba(0,0,0,.85), 0 2px 0 #6d6d74, inset 0 1px 0 #fff; }
+.cap2::after { content: ''; position: absolute; left: 14.5px; top: 5px; width: 3px; height: 15px; border-radius: 2px; background: var(--c); }
+.sw2 { position: absolute; top: 50px; height: 32px; padding: 0; border: 0; border-radius: 16px; background: #040405; box-shadow: inset 0 2px 5px #000, 0 1px 0 rgba(255,255,255,.12), 0 -1px 0 rgba(0,0,0,.8); cursor: pointer; font-size: 12.5px; color: #85858e; }
+.sw2 > i { position: absolute; top: 3px; height: 25px; border-radius: 13px; background: linear-gradient(#f0f0f3, #cdcdd3 55%, #a9a9b1); box-shadow: 0 2px 4px rgba(0,0,0,.8), inset 0 1px 0 #fff; transition: transform .26s var(--spring); }
+.sw2 > span { position: absolute; top: 0; line-height: 31px; text-align: center; transition: color .15s; }
+.ch { left: 0; width: 158px; } .ch > i { left: 3px; width: 76px; } .ch.on > i { transform: translateX(76px); } .ch > span { width: 76px; } .ch .m { left: 3px; } .ch .s { left: 79px; } .ch:not(.on) .m, .ch.on .s { color: #242428; font-weight: 600; }
+.lk { right: 0; width: 158px; } .lk > i { left: 3px; width: 40px; display: grid; place-items: center; color: #2b2b30; } .lk.on > i { transform: translateX(112px); }
+.lk > span { left: 46px; width: 106px; } .lk.on > span { left: 6px; color: var(--hi); }
+.lk .sh { transition: transform .2s; transform-origin: 9px 9px; } 
+[data-v=c] .dish { box-shadow: inset 0 3px 6px rgba(0,0,0,.7), 0 1px 0 rgba(255,255,255,.17), 0 -1px 0 rgba(0,0,0,.65); background: #060607; }
+.tc { position: absolute; left: 98px; top: 98px; width: 92px; height: 92px; border: 0; border-radius: 50%; cursor: pointer; color: #a2a2ab; display: grid; place-items: center; align-content: center; gap: 2px; font-size: 14px;
+  background: radial-gradient(circle at 50% 0%, #48484f 0%, #28282c 52%, #1a1a1d 100%); box-shadow: 0 4px 7px rgba(0,0,0,.8), inset 0 1.5px 0 rgba(255,255,255,.22), inset 0 -3px 5px rgba(0,0,0,.45); transition: transform .06s, color .15s, box-shadow .06s, filter .15s; }
+.tc:hover { filter: brightness(1.2); } .tc svg { width: 34px; height: 34px; }
+.tc:active, .tc.on { transform: scale(.975); box-shadow: 0 1px 2px rgba(0,0,0,.8), inset 0 3px 7px rgba(0,0,0,.6), 0 0 0 2px rgba(255,122,42, calc(var(--on, 0) * (.35 + var(--beat, 0) * .65))), 0 0 calc(var(--beat, 0) * 22px) rgba(255,122,42,.6); }
+.tc.on { color: var(--orange); } .app.off .tc { color: #4a4a51; }

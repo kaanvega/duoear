@@ -1,0 +1,1853 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>DuoEar</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --green: #3bd16f; --blue: #2d8cff; --orange: #ff7a2a; --white: #ececf0; --amber: #ffb020;
+    --hi: #f1f1f4; --mid: #a2a2ab; --low: #74747d; --rule: rgba(255,255,255,.075); --ease: cubic-bezier(.4, 0, .2, 1); --spring: cubic-bezier(.3, 1.4, .5, 1);
+    --font: Bahnschrift, 'DIN Alternate', 'Avenir Next', 'Segoe UI', system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; overflow: clip; background: transparent; }   /* clip: not scrollable at all, not even by script or focus */
+  body { display: flex; align-items: center; justify-content: center; font-family: var(--font); -webkit-font-smoothing: antialiased; }
+  html.preview body { background: radial-gradient(120% 80% at 50% 16%, #1d1d21 0%, #09090b 60%, #050506 100%); }
+  button { font: inherit; color: inherit; }
+  :focus { outline: none; }
+  :focus-visible { outline: 1.5px solid #fff; outline-offset: 3px; }
+
+  /* ---------- body ----------
+     The window's inner size is 420 x 716. Heights inside the 380 x 676 body (padding 20 / 18):
+     top 32 + display (10 + 204) + dial (16 + 240) + keys (8 + 82) + profile bar (10 + 36) = 638.
+     In setup the display takes the place of the dial and the bar: 204 + 16 + 240 + 10 + 36 = 506. */
+  .app { --mc: var(--green); --lv: 0; position: relative; flex: none; width: 380px; height: 676px; border-radius: 30px; padding: 20px 24px 18px; user-select: none; color: var(--low); overflow: clip;
+    background: linear-gradient(172deg, #26262a 0%, #18181b 40%, #0f0f11 100%);
+    box-shadow: 0 10px 18px rgba(0,0,0,.55), 0 2px 5px rgba(0,0,0,.5), 0 0 0 1px #000,
+      inset 0 1px 0 rgba(255,255,255,.18), inset 1px 0 0 rgba(255,255,255,.05), inset -1px 0 0 rgba(0,0,0,.4), inset 0 -2px 4px rgba(0,0,0,.75);
+    display: flex; flex-direction: column; align-items: center; }
+  .app::before { content: ''; position: absolute; inset: 0; border-radius: 30px; pointer-events: none; opacity: .5; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .35 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+  /* ---------- top strip ---------- */
+  .top { position: relative; flex: none; width: 100%; height: 32px; display: flex; align-items: center; justify-content: space-between; }
+  .brand { font-size: 19px; font-weight: 600; letter-spacing: -.01em; color: #e4e4e8; text-shadow: 0 1px 0 rgba(0,0,0,.9); }
+  .tr { display: flex; align-items: center; gap: 12px; }
+  .swp { display: grid; justify-items: end; align-items: center; }
+  .swp > * { grid-area: 1 / 1; }
+  .slide { display: flex; align-items: center; gap: 9px; padding: 4px 0; border: 0; background: none; cursor: pointer; font-size: 12px; color: var(--low); transition: opacity .2s .25s, visibility 0s .25s; }
+  .slide.on { color: var(--mid); }
+  .slot { position: relative; width: 48px; height: 24px; border-radius: 12px; background: #050506; box-shadow: inset 0 2px 4px #000, 0 1px 0 rgba(255,255,255,.11); }
+  .slot::before { content: ''; position: absolute; left: 9px; top: 9.5px; width: 5px; height: 5px; border-radius: 50%; background: var(--green); box-shadow: 0 0 7px var(--green); opacity: 0; transition: opacity .2s; }
+  .nub { position: absolute; top: 2px; left: 2px; width: 22px; height: 20px; border-radius: 10px; background: linear-gradient(#ededf0, #a4a4ab); box-shadow: 0 1px 2px rgba(0,0,0,.7), inset 0 1px 0 #fff; transition: left .18s var(--spring); }
+  .slide.on .nub { left: 24px; } .slide.on .slot::before { opacity: 1; }
+  .win { position: relative; width: 28px; height: 28px; margin-right: -3px; padding: 0; border: 0; border-radius: 50%; background: #09090a; box-shadow: inset 0 1px 2px #000, 0 1px 0 rgba(255,255,255,.1); cursor: pointer; color: #9c9ca4; display: grid; place-items: center; transition: color .15s, background .15s; }
+  .win:hover { color: #fff; background: #1c1c1f; }
+  .wins { display: flex; gap: 6px; }
+  .gear { margin-right: 0; transition: color .15s, background .15s, opacity .2s; }
+  .gear svg { transition: transform .5s var(--ease); }
+  .gear.on { background: var(--white); color: #0c0c0e; } .gear.on:hover { background: #fff; color: #000; } .gear.on svg { transform: rotate(90deg); }
+  .gear.alert::after { content: ''; position: absolute; right: 0; top: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px #1d1d20; }
+  .app.setup .gear { opacity: 0; visibility: hidden; }
+  .app.setup .setcap { transform: translateX(34px); }                            /* into the room the gear leaves */
+  .app.prefs #keys .k.act:not(.down) .pip { background: #29292d; box-shadow: inset 0 1px 1px rgba(0,0,0,.7); }
+  .app.prefs #keys .k.act:not(.down) .t { color: #85858e; }
+  .setcap { font-size: 13px; color: var(--mid); opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .app.setup .slide { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .app.setup .setcap { opacity: 1; visibility: visible; transition: opacity .2s .3s, visibility 0s .3s; }
+
+  /* ---------- display ---------- */
+  .glass { position: relative; flex: none; width: 100%; height: 204px; margin-top: 10px; border-radius: 14px; background: #000; overflow: hidden; transition: height .5s var(--ease);
+    box-shadow: inset 0 0 0 1px #000, inset 0 6px 16px #000, 0 1px 0 rgba(255,255,255,.11), 0 -1px 0 rgba(0,0,0,.9), 0 0 0 3px #0b0b0c; }
+  #oled { position: absolute; left: 0; top: 0; width: 332px; height: 204px; transition: opacity .25s .25s; }
+  #head { position: absolute; left: 0; top: 0; width: 332px; height: 506px; pointer-events: none; }
+  .glass::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: 14px; background: linear-gradient(116deg, rgba(255,255,255,.055) 0, rgba(255,255,255,.015) 74px, rgba(255,255,255,0) 118px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.04); }
+
+  /* ---------- dial (drawn at 288 px, shown at 240) ---------- */
+  .stage { position: relative; flex: none; width: 240px; height: 240px; margin-top: 16px; clip-path: inset(-8px -40px -20px); overflow: clip; overflow-clip-margin: 40px;
+    transition: height .5s var(--ease), margin-top .5s var(--ease), clip-path .5s var(--ease), overflow-clip-margin .5s var(--ease), opacity .2s .3s, visibility 0s .3s; }
+  .disc { position: absolute; left: 0; top: 0; width: 288px; height: 288px; transform: scale(.8333); transform-origin: 0 0; }
+  .groove { position: absolute; inset: 20px; border-radius: 50%; background: radial-gradient(circle, #000 62%, #060607 100%);
+    box-shadow: inset 0 6px 14px #000, inset 0 -1px 0 rgba(255,255,255,.05), 0 1px 0 rgba(255,255,255,.12), 0 -1px 0 rgba(0,0,0,.9); }
+  #ring { position: absolute; left: -32px; top: -32px; width: 352px; height: 352px; pointer-events: none; }
+  .knob { position: absolute; inset: 46px; border-radius: 50%; cursor: grab; touch-action: none; box-shadow: 0 26px 32px rgba(0,0,0,.85), 0 9px 12px rgba(0,0,0,.6), 0 0 0 1px #000; }
+  .knob.grab { cursor: grabbing; }
+  .knob > * { position: absolute; border-radius: 50%; pointer-events: none; }
+  /* Only the knurl pattern and the marker turn. Light and shadow stay where the lamp is. */
+  .grip { inset: 0; background: repeating-conic-gradient(#4a4a50 0 1.25deg, #101012 1.25deg 2.5deg); }
+  .gripLight { inset: 0; background: conic-gradient(from 0deg, rgba(255,255,255,.36) 0deg, rgba(255,255,255,.06) 52deg, rgba(0,0,0,.42) 118deg, rgba(0,0,0,.64) 180deg, rgba(0,0,0,.42) 242deg, rgba(255,255,255,.06) 308deg, rgba(255,255,255,.36) 360deg);
+    box-shadow: inset 0 1.5px 1px rgba(255,255,255,.28), inset 0 -3px 5px rgba(0,0,0,.85); }
+  .bevel { inset: 11px; background: linear-gradient(172deg, #70707a 0%, #2c2c30 42%, #0b0b0c 100%); box-shadow: 0 1px 2px rgba(0,0,0,.7); }
+  /* Lathe-turned face: a tight bright wedge toward the lamp, a dimmer one opposite, dark at the sides. */
+  .cap { inset: 14px; background:
+      radial-gradient(circle at 50% -14%, rgba(255,255,255,.13), rgba(255,255,255,0) 52%),
+      repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,.022) 0 1px, rgba(0,0,0,0) 1px 4px),
+      conic-gradient(from 0deg, #6c6c75 0deg, #3c3c42 15deg, #1b1b1e 56deg, #131315 118deg, #2b2b30 160deg, #474750 180deg, #2b2b30 200deg, #131315 242deg, #1b1b1e 304deg, #3c3c42 345deg, #6c6c75 360deg);
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.24), inset 0 -7px 14px rgba(0,0,0,.5); }
+  .dish { inset: 46px; background: radial-gradient(circle at 50% 120%, #3c3c42 0%, #1d1d20 46%, #0e0e10 100%);
+    box-shadow: inset 0 5px 9px rgba(0,0,0,.78), inset 0 -1px 1px rgba(255,255,255,.1), 0 1px 0 rgba(255,255,255,.17), 0 -1px 0 rgba(0,0,0,.65); }
+  .rot { inset: 0; }
+  .mark { position: absolute; left: 50%; top: 18px; width: 4px; height: 23px; margin-left: -2px; border-radius: 2px; background: var(--mc);
+    box-shadow: 0 0 calc(5px + var(--lv) * 16px) var(--mc), 0 0 0 1px rgba(0,0,0,.55); transition: background .25s; }
+  .grip.anim, .rot.anim { transition: transform .45s cubic-bezier(.2,1.3,.35,1); }
+  @keyframes nope { 0%, 100% { rotate: 0deg; } 22% { rotate: 3.2deg; } 55% { rotate: -2.4deg; } 82% { rotate: 1deg; } }
+  .knob.nope .grip, .knob.nope .rot { animation: nope .34s ease-out; }
+
+  /* ---------- keys ---------- */
+  .padwrap { position: relative; flex: none; width: 100%; height: 82px; margin-top: 8px; }
+  .pad { position: absolute; left: -4px; right: -4px; top: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); transition: opacity .2s .15s, visibility 0s .15s; }
+  .k { display: flex; flex-direction: column; align-items: center; }
+  .pip { width: 5px; height: 5px; margin-bottom: 5px; border-radius: 50%; background: #29292d; box-shadow: inset 0 1px 1px rgba(0,0,0,.7); transition: background .15s, box-shadow .15s; }
+  .k.act .pip, .k.down .pip { background: var(--c); box-shadow: 0 0 8px var(--c); }
+  .well { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: #040405; box-shadow: inset 0 3px 6px #000, 0 1px 0 rgba(255,255,255,.1), 0 -1px 0 rgba(0,0,0,.8); }
+  .rk { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #2b2b30;
+    background: radial-gradient(circle at 50% 20%, #efeff2 0%, #d3d3d8 46%, #adadb4 100%);
+    box-shadow: 0 3px 0 #74747b, 0 6px 7px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -3px 4px rgba(0,0,0,.14);
+    transform: translateY(-2px); transition: transform .06s, box-shadow .06s, filter .15s; }
+  .rk:hover { filter: brightness(1.06); }
+  .rk svg { pointer-events: none; }
+  .rk:active, .k.down .rk { transform: translateY(1px); box-shadow: 0 0 0 #74747b, 0 2px 3px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.8), inset 0 -2px 4px rgba(0,0,0,.22); }
+  #tik { color: #d94a06; }
+  .t { margin-top: 7px; font-size: 11.5px; line-height: 13px; color: #85858e; transition: color .15s; }
+  .k.act .t, .k.down .t { color: var(--hi); }
+  .k.dis .rk { opacity: .28; cursor: default; pointer-events: none; }
+  .k.dis .t { color: #4a4a51; }
+  @keyframes pipPulse { 0%, 100% { box-shadow: 0 0 3px var(--c); transform: scale(1); } 50% { box-shadow: 0 0 11px 2px var(--c); transform: scale(1.5); } }
+  .k.pulse .pip { animation: pipPulse 1.1s ease-in-out infinite; }
+  .rk.nope { animation: nope .34s ease-out; }
+
+  /* ---------- profile bar ---------- */
+  .pbar { position: relative; flex: none; width: 100%; height: 36px; margin-top: 10px; padding: 0 12px; border: 0; border-radius: 11px; overflow: hidden; cursor: pointer;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 10px; text-align: left; background: linear-gradient(#030304, #09090b);
+    box-shadow: inset 0 2px 4px #000, inset 0 0 0 1px rgba(255,255,255,.03), 0 1px 0 rgba(255,255,255,.11), 0 -1px 0 rgba(0,0,0,.85);
+    transition: height .5s var(--ease), margin-top .5s var(--ease), opacity .2s .3s, visibility 0s .3s, background .15s, box-shadow .15s; }
+  .pbar:hover { background: linear-gradient(#0d0d0f, #141417); box-shadow: inset 0 2px 4px #000, inset 0 0 0 1px rgba(236,236,240,.14), 0 1px 0 rgba(255,255,255,.17), 0 -1px 0 rgba(0,0,0,.85); }
+  .pbar:focus-visible { outline-offset: 2px; }
+  .c { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; color: var(--mid); }
+  .c > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c.r { justify-content: flex-end; }
+  .c i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #2a2a2e; transition: background .2s, box-shadow .2s; }
+  .c.on i { background: var(--c); box-shadow: 0 0 6px var(--c); }
+  .c.bad { color: #d59a35; } .c.bad i { background: var(--amber); box-shadow: 0 0 6px var(--amber); animation: blink 1s steps(2, jump-none) infinite; }
+  .nm { display: flex; align-items: center; gap: 6px; max-width: 104px; font-size: 13px; font-weight: 600; color: var(--hi); }
+  .pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chev { flex: none; color: var(--low); transition: color .15s, transform .15s; }
+  .pbar:hover .chev { color: #fff; transform: translateY(1px); }
+  @keyframes blink { from { opacity: 1; } to { opacity: .25; } }
+
+  .app.off .pn { color: var(--mid); }
+  .app.off #keys .pip { background: #29292d !important; box-shadow: inset 0 1px 1px rgba(0,0,0,.7) !important; }
+  .app.off .mark { background: #37373c; box-shadow: 0 0 0 1px rgba(0,0,0,.55); }
+  .app.off .c i { background: #2a2a2e !important; box-shadow: none !important; animation: none; }
+  .app.off .c.bad, .app.off .c { color: var(--low); }
+  .app.off #keys .t { color: var(--low) !important; }
+  .app.off #keys .rk { filter: brightness(.8); }
+
+  /* ---------- setup and settings: the display grows over the dial and the profile bar ---------- */
+  .app.notrans, .app.notrans * { transition: none !important; }
+  .app.big .glass { height: 506px; }
+  .app.big #oled { opacity: 0; transition: opacity .15s; }
+  .app.big .stage { height: 0; margin-top: 0; opacity: 0; visibility: hidden; clip-path: inset(0 -40px); overflow-clip-margin: 0px;
+    transition: height .5s var(--ease), margin-top .5s var(--ease), clip-path .5s var(--ease), overflow-clip-margin .5s var(--ease), opacity .15s, visibility 0s .15s; }
+  .app.big .pbar { height: 0; margin-top: 0; opacity: 0; visibility: hidden; transition: height .5s var(--ease), margin-top .5s var(--ease), opacity .15s, visibility 0s .15s; }
+  .app.setup #keys { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  #skeys { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .app.setup #skeys { opacity: 1; visibility: visible; transition: opacity .2s .15s, visibility 0s .15s; }
+
+  .sv { position: absolute; left: 0; top: 0; width: 100%; height: 506px; display: flex; flex-direction: column; color: var(--hi); opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .app.setup .sv { opacity: 1; visibility: visible; transition: opacity .3s .16s, visibility 0s .16s; }
+
+  /* profiles */
+  .chips { position: relative; flex: none; height: 48px; display: flex; align-items: center; gap: 6px; padding: 0 12px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; --fl: 0px; --fr: 0px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; display: flex; align-items: center; height: 28px; padding: 0 13px; border: 0; border-radius: 14px; background: #101012; color: var(--mid); cursor: pointer; white-space: nowrap; font-size: 12.5px; transition: color .15s, background .15s, box-shadow .15s; }
+  .chip:hover { color: #fff; background: #1b1b1e; }
+  .chip.sel { color: #0c0c0e; background: var(--white); font-weight: 600; }
+  .chip.sel:not(.ed) { cursor: text; }
+  .chip.ed { background: #000; color: #fff; box-shadow: inset 0 0 0 1.5px var(--white); }
+  .chip input { width: calc(var(--n, 4) * 1ch + 4px); padding: 0; border: 0; outline: 0; background: none; color: #fff; caret-color: #fff; font: inherit; user-select: text; }
+
+  /* the head, with one label per ear */
+  .sv-head { position: relative; flex: none; height: 226px; cursor: grab; touch-action: none; }
+  .sv-head.grab { cursor: grabbing; }
+  .half { position: absolute; top: 0; bottom: 0; width: 50%; opacity: 0; transition: opacity .18s; pointer-events: none; }
+  .half.L { left: 0; background: radial-gradient(90% 70% at 0 50%, rgba(45,140,255,.32), rgba(45,140,255,0)); }
+  .half.R { right: 0; background: radial-gradient(90% 70% at 100% 50%, rgba(255,122,42,.32), rgba(255,122,42,0)); }
+  .half.over { opacity: 1; }
+  .lines { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .lines path { fill: none; stroke-width: 1.25; stroke-linecap: round; opacity: 0; }
+  .lines .L { stroke: var(--blue); } .lines .R { stroke: var(--orange); }
+  .tag { position: absolute; top: 8px; width: 92px; padding: 6px 4px; border: 0; background: none; display: flex; flex-direction: column; gap: 6px; cursor: pointer; opacity: .5; transition: opacity .2s; }
+  .tag.L { left: 10px; align-items: flex-start; text-align: left; --c: var(--blue); }
+  .tag.R { right: 10px; align-items: flex-end; text-align: right; --c: var(--orange); }
+  .tag:hover, .tag.act, .tag.lit { opacity: 1; }
+  .tag .tn, .tag .ts { transition: opacity .2s; }
+  .tag:not(.act):not(.lit) .tn, .tag:not(.act):not(.lit) .ts { opacity: 0; }      /* the turned head needs that side */
+  .sv.hold .tag { opacity: 0; }
+  .tag .tl { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 13px; font-weight: 700; color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); transition: background .2s, color .2s, transform .25s var(--spring); }
+  .tag.act .tl { background: var(--c); color: #000; }
+  .tag.over .tl { transform: scale(1.25); background: var(--c); color: #000; }
+  .tag .tn { max-width: 100%; font-size: 13px; line-height: 15px; font-weight: 500; color: var(--hi); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  .tag .tn.none { color: var(--low); }
+  .tag .ts { margin-top: -4px; font-size: 11.5px; line-height: 13px; color: var(--amber); }
+
+  .sv-hdr { flex: none; height: 32px; display: flex; align-items: center; padding: 0 14px; font-size: 13.5px; font-weight: 500; color: var(--hi); white-space: nowrap; overflow: hidden; border-top: 1px solid var(--rule); }
+  .sv-hdr.warn { color: var(--amber); }
+
+  /* device list */
+  .sv-list { flex: none; height: 200px; padding: 0 6px 6px 8px; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; -webkit-mask-image: linear-gradient(#000 0, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(#000 0, #000 calc(100% - 18px), transparent); }
+  .sv-list.end { -webkit-mask-image: none; mask-image: none; }
+  .sv-list::-webkit-scrollbar { width: 5px; }
+  .sv-list::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(236,236,240,.2); }
+  .row { position: relative; height: 50px; display: flex; align-items: center; gap: 11px; padding: 0 4px 0 6px; border-radius: 12px; cursor: pointer; touch-action: pan-y; }
+  .row:hover, .sv-list.kbd .row.kb { background: rgba(236,236,240,.075); }
+  .sv-list.kbd .row.kb { box-shadow: inset 0 0 0 1.5px rgba(236,236,240,.4); }
+  .row.src { opacity: .35; }
+  @keyframes arrive { from { background: rgba(59,209,111,.34); } to { background: rgba(59,209,111,0); } }
+  .row.new { animation: arrive 1.8s ease-out; }
+  .ic { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: var(--mid); background: #121214; transition: background .2s, color .2s; }
+  .row.inL .ic { background: rgba(45,140,255,.2); color: #7ab6ff; } .row.inR .ic { background: rgba(255,122,42,.2); color: #ffa36b; }
+  .rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 17px; color: #dcdce1; }
+  .row.inL .rn, .row.inR .rn { color: #fff; font-weight: 600; }
+  .rs { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 14px; color: var(--low); }
+  .rs b { font-weight: 400; color: var(--amber); }
+  .row.gone .ic, .row.gone .rn { opacity: .6; }
+  .lr { flex: none; display: flex; gap: 6px; }
+  .lr button { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; font-size: 13px; font-weight: 700; cursor: pointer; background: transparent; color: #6b6b74; box-shadow: inset 0 0 0 1.5px #2f2f34; transition: background .15s, color .15s, box-shadow .15s, transform .2s var(--spring); }
+  .lr button, .tag .tl { padding-top: 1px; }                                       /* Bahnschrift capitals sit a little high */
+  .lr .bL { --c: var(--blue); } .lr .bR { --c: var(--orange); }
+  .lr button:hover { color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
+  .lr button:active { transform: scale(.9); }
+  .lr button.on { background: var(--c); color: #000; box-shadow: none; }
+  .empty { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--mid); }
+
+  /* ---------- settings ---------- */
+  .pv { position: absolute; left: 0; top: 0; width: 100%; height: 506px; display: flex; flex-direction: column; color: var(--hi); opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+  .app.prefs .pv { opacity: 1; visibility: visible; transition: opacity .3s .16s, visibility 0s .16s; }
+  .pv-top { flex: none; height: 48px; display: flex; align-items: center; padding: 0 8px; }
+  .back { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px 0 9px; border: 0; border-radius: 17px; background: none; cursor: pointer; font-size: 17px; font-weight: 600; transition: background .15s; }
+  .back svg { color: var(--mid); } .back:hover { background: rgba(236,236,240,.1); }
+  .pv-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 3px 12px 8px; scrollbar-gutter: stable; }
+  .pv-body::-webkit-scrollbar { width: 5px; }
+  .pv-body::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(236,236,240,.2); }
+  .pv h2 { margin: 10px 8px 4px; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 12.5px; font-weight: 600; color: var(--low); }
+  .set { width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 7px 8px; border: 0; border-radius: 12px; background: none; text-align: left; cursor: pointer; transition: background .15s; }
+  .set[hidden] { display: none; }
+  .set:hover { background: rgba(236,236,240,.075); }
+  .set:focus-visible, .opt:focus-visible { outline-offset: -2px; }
+  .set.lang { cursor: default; } .set.lang:hover { background: none; }
+  .seg { flex: none; display: flex; padding: 3px; border-radius: 15px; background: #131316; box-shadow: inset 0 1px 3px #000; }
+  .seg button { height: 24px; padding: 1px 9px 0; border: 0; border-radius: 12px; background: none; font-size: 12.5px; color: var(--mid); cursor: pointer; transition: background .15s, color .15s; }
+  .seg button:hover { color: #fff; } .seg button.on { background: var(--white); color: #0c0c0e; font-weight: 600; }
+  .st { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .st b { font-size: 14px; line-height: 17px; font-weight: 500; }
+  .st small { font-size: 12px; line-height: 15px; color: #8d8d96; overflow: hidden; text-overflow: ellipsis; }
+  .st small.warn { color: var(--amber); }
+  .set .slot { flex: none; background: #1a1a1d; box-shadow: inset 0 1px 3px #000, 0 0 0 1px rgba(255,255,255,.07); transition: background .2s; }
+  .set.on .slot { background: #1d5a33; } .set.on .nub { left: 24px; } .set.on .slot::before { opacity: 1; }
+  .set .chev { margin-right: 6px; transition: transform .25s var(--ease), color .15s; } .set:hover .chev { color: #fff; }
+  .set[aria-expanded=true] .chev { transform: rotate(180deg); }
+  .srcbox { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .25s var(--ease), visibility 0s .25s; }
+  .srcbox.open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows .25s var(--ease); }
+  .srcbox > div { min-height: 0; overflow: hidden; }
+  .srcbox p { margin: 2px 8px 6px; font-size: 12px; line-height: 16px; color: #8d8d96; }
+  .opt { width: 100%; height: 36px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border: 0; border-radius: 10px; background: none; text-align: left; font-size: 13.5px; color: #c9c9cf; cursor: pointer; }
+  .opt:hover { background: rgba(236,236,240,.075); }
+  .opt i { flex: none; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #55555d; transition: box-shadow .15s; }
+  .opt.on { color: #fff; } .opt.on i { box-shadow: inset 0 0 0 5px var(--green); }
+  .opt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srcbox .none { padding: 8px 10px; font-size: 13px; color: var(--mid); }
+  kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 1px 6px 0; border-radius: 6px; background: #1b1b1e; box-shadow: inset 0 0 0 1px rgba(255,255,255,.09), 0 1px 0 #000; font: 500 12px var(--font); color: #dcdce1; }
+  .combo { display: flex; align-items: center; gap: 5px; margin: 6px 8px 10px; font-size: 12px; color: #8d8d96; white-space: nowrap; }
+  .keysheet { margin: 0 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+  .keysheet div { display: flex; align-items: center; gap: 9px; } .keysheet dt { display: flex; gap: 4px; min-width: 52px; } .keysheet dd { margin: 0; font-size: 13px; color: #c9c9cf; }
+  .ver { margin: 16px 8px 0; font-size: 12px; color: #5f5f68; }
+
+  /* a device on its way to an ear */
+  .ghost { position: fixed; left: 0; top: 0; z-index: 9; display: flex; align-items: center; gap: 8px; max-width: 210px; height: 40px; padding: 0 16px 0 5px; border-radius: 20px; pointer-events: none; background: var(--white); color: #0c0c0e; font-size: 13px; font-weight: 600; box-shadow: 0 12px 24px rgba(0,0,0,.65); }
+  .ghost .ic { width: 30px; height: 30px; background: #0c0c0e; color: #fff; }
+  .ghost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ---------- out of the tray, and the card by it ---------- */
+  html.away .app, html.note .app { opacity: 0; pointer-events: none; }                 /* not visibility: its parts would fade in late */
+  html.note .app { position: absolute; }
+  .card { display: none; position: relative; flex: none; width: 312px; height: 80px; align-items: center; gap: 13px; padding: 0 18px 0 4px; border: 0; border-radius: 24px; overflow: hidden; text-align: left; cursor: pointer;
+    background: linear-gradient(172deg, #27272b, #141416); box-shadow: 0 10px 20px rgba(0,0,0,.5), 0 2px 5px rgba(0,0,0,.45), 0 0 0 1px #000, inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.05); }
+  html.note .card { display: flex; }
+  .card-h { position: relative; flex: none; width: 84px; height: 72px; border-radius: 20px; background: #000; overflow: hidden; box-shadow: inset 0 2px 6px #000, 0 1px 0 rgba(255,255,255,.08); }
+  .card-h #head { width: 84px; height: 82px; }
+  .card-b { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .card b { font-size: 16px; line-height: 19px; font-weight: 600; color: var(--hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card small { font-size: 12.5px; line-height: 16px; color: #9d9da6; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .card[data-kind=lost] b { color: var(--amber); }
+  .card[data-kind=delay] b { font-size: 27px; line-height: 29px; font-weight: 300; color: var(--green); font-variant-numeric: tabular-nums; }
+
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01s !important; transition-delay: 0s !important; animation-duration: .01s !important; animation-iteration-count: 1 !important; } }
+</style>
+<link rel="stylesheet" href="tuslar.css">
+</head>
+<body>
+<div class="app" id="app">
+  <div class="top">
+    <div class="brand">duoear</div>
+    <div class="tr">
+      <div class="swp"><button class="slide on" id="pwr" role="switch" aria-checked="true" aria-label="DuoEar"><span id="pwrt"></span><span class="slot"><span class="nub"></span></span></button><span class="setcap" aria-hidden="true" data-t="Kurulum|Setup"></span></div>
+      <div class="wins">
+      <button class="win gear" id="gear" data-a="Ayarlar|Settings" aria-expanded="false"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5.6" stroke-width="2.4"/><path stroke-width="3" d="M12 3.4v1.800M12 18.800v1.800M3.400 12h1.800M18.800 12h1.800M5.920 5.920l1.270 1.270M16.810 16.810l1.270 1.270M5.920 18.080l1.270-1.270M16.810 7.190l1.270-1.270"/></svg></button>
+      <button class="win" id="cls" data-a="Tepsiye gizle|Hide to tray"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9"/></svg></button>
+      </div>
+    </div>
+  </div>
+  <div class="glass">
+    <canvas id="oled" width="664" height="408"></canvas>
+    <canvas id="head"></canvas>
+    <div class="sv" id="sv">
+      <div class="chips" id="chips"></div>
+      <div class="sv-head" id="hd">
+        <div class="half L" id="hfL"></div><div class="half R" id="hfR"></div>
+        <svg class="lines" aria-hidden="true"><path class="L" id="lnL"/><path class="R" id="lnR"/></svg>
+        <button class="tag L" id="tagL"><span class="tl">L</span><span class="tn" id="tnL"></span><span class="ts" id="tsL"></span></button>
+        <button class="tag R" id="tagR"><span class="tl">R</span><span class="tn" id="tnR"></span><span class="ts" id="tsR"></span></button>
+      </div>
+      <div class="sv-hdr" id="hdr" aria-live="polite"></div>
+      <div class="sv-list" id="list" role="listbox" data-a="Çıkış cihazları|Output devices"></div>
+    </div>
+    <div class="pv" id="pv">
+      <div class="pv-top"><button class="back" id="pback" data-a="Geri|Back"><svg viewBox="0 0 10 16" width="9" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2L2 8l6 6"/></svg><span data-t="Ayarlar|Settings"></span></button></div>
+      <div class="pv-body" id="pvb">
+        <button class="set" id="swAuto" role="switch"><span class="st"><b data-t="Windows ile başlat|Start with Windows"></b><small data-t="Pencere açmadan tepside bekler|Waits in the tray without a window"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swLive" role="switch"><span class="st"><b data-t="Canlı tepsi simgesi|Live tray icon"></b><small data-t="Sesle birlikte oynar|Moves with the sound"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swNotes" role="switch"><span class="st"><b data-t="Tepsi kartları|Tray cards"></b><small data-t="Pencere kapalıyken değişiklikleri gösterir|Show changes while the window is closed"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <div class="set lang"><span class="st"><b data-t="Dil|Language"></b><small data-t="Language|Dil"></small></span><span class="seg" id="seg" role="radiogroup" data-a="Dil|Language"><button data-l="auto" role="radio" data-t="Otomatik|Auto"></button><button data-l="tr" role="radio" lang="tr">Türkçe</button><button data-l="en" role="radio" lang="en">English</button></span></div>
+        <h2 data-t="Gelişmiş|Advanced"></h2>
+        <button class="set" id="swOut" role="switch"><span class="st"><b data-t="Windows çıkışını yönet|Manage the Windows output"></b><small id="outNote"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="srcRow" aria-expanded="false" aria-controls="srcBox"><span class="st"><b data-t="Ses kaynağı|Sound source"></b><small id="srcNow"></small></span><svg class="chev" viewBox="0 0 8 5" width="11" height="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg></button>
+        <div class="srcbox" id="srcBox"><div><p data-t="Windows buraya çalar, DuoEar oradan alır. Dinlemediğin bir çıkış seç.|Windows plays here and DuoEar picks it up. Choose an output you do not listen to."></p><div id="srcList" role="radiogroup" data-a="Ses kaynağı|Sound source"></div></div></div>
+        <button class="set" id="swLow" role="switch"><span class="st"><b data-t="Düşük gecikmeli ses akışı|Low latency audio stream"></b><small data-t="Daha küçük tampon kullanır; ses kesilirse kapat|Uses smaller buffers; turn off if the sound drops out"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swBridge" role="switch"><span class="st"><b data-t="Video dudak senkronu köprüsü|Video lip-sync bridge"></b><small data-t="Tarayıcı eklentisine gecikmeyi iletir (127.0.0.1:41920)|Shares delay with the browser extension (127.0.0.1:41920)"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <h2 data-t="Kısayollar|Shortcuts"></h2>
+        <p class="combo"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><span data-t="basılıyken, pencere kapalı olsa da|held down, window open or not"></span></p>
+        <dl class="keysheet"><div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>5 ms</dd></div><div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>1 ms</dd></div><div><dt><kbd>T</kbd></dt><dd data-t="Test tıkı|Test tick"></dd></div><div><dt><kbd>D</kbd></dt><dd data-t="Aç, kapat|On, off"></dd></div></dl>
+        <div class="ver" id="ver"></div>
+      </div>
+    </div>
+  </div>
+  <div class="stage"><div class="disc">
+    <div class="groove"></div>
+    <canvas id="ring" width="704" height="704"></canvas>
+    <div class="knob" id="dial" role="slider" tabindex="0">
+      <div class="grip" id="grip"></div><div class="gripLight"></div><div class="bevel"></div><div class="cap"></div><div class="dish"></div>
+      <div class="rot" id="rot"><div class="mark"></div></div>
+    </div>
+  </div></div>
+  <div class="padwrap">
+    <div class="pad" id="keys"></div>
+    <div class="pad" id="skeys"></div>
+  </div>
+  <button class="pbar" id="pbar">
+    <span class="c on" id="cL" style="--c: var(--blue)"><i></i><span id="cLt"></span></span>
+    <span class="nm"><span class="pn" id="pn">—</span><svg class="chev" viewBox="0 0 8 5" width="9" height="6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg></span>
+    <span class="c r on" id="cR" style="--c: var(--orange)"><span id="cRt"></span><i></i></span>
+  </button>
+</div>
+<button class="card" id="card" aria-live="polite">
+  <span class="card-h" id="cardH"></span>
+  <span class="card-b" id="cardB"><b id="cardT"></b><small id="cardS"></small></span>
+</button>
+<script>
+/* The head: a smooth dummy head drawn as white line art on black, with WebGL2.
+   The surface is a signed distance function, meshed once at start (no model file). Each frame has two passes: the first writes
+   normal, part and depth; the second finds the outlines in them and adds the sound rings that run over the surface from each ear.
+
+   while (!Head3D.step());                      builds the model, one part per call
+   const head = Head3D.create(canvas);          null without WebGL2 or with a slow software one
+   head.view = { x, y, h, yaw, pitch }          centre and height of the head in CSS px of the canvas, and its pose (radians; 0 = seen from behind)
+   head.look = { ... }                          see `look` below
+   head.draw()                                  draws one frame; head.ear('L') gives { x, y, front } of an ear in CSS px */
+const Head3D = (() => {
+  'use strict';
+  const { abs, max, min, sqrt, hypot, floor, sin, cos, PI } = Math;
+  const clamp = (v, a, b) => max(a, min(b, v)), mix = (a, b, t) => a + (b - a) * t;
+
+  // ---------- shape ----------
+  const smin = (a, b, k) => { const h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * 0.25; };
+  const smax = (a, b, k) => -smin(-a, -b, k);
+  const ell = (x, y, z, cx, cy, cz, rx, ry, rz) => {
+    x -= cx; y -= cy; z -= cz;
+    const k0 = hypot(x / rx, y / ry, z / rz), k1 = hypot(x / (rx * rx), y / (ry * ry), z / (rz * rz));
+    return k1 < 1e-9 ? -min(rx, ry, rz) : k0 * (k0 - 1) / k1;
+  };
+  const cone = (x, y, z, ax, ay, az, bx, by, bz, r1, r2) => {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, t = clamp(((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / (dx * dx + dy * dy + dz * dz), 0, 1);
+    return hypot(x - ax - dx * t, y - ay - dy * t, z - az - dz * t) - mix(r1, r2, t);
+  };
+  // y up, z towards the face, x to the head's left. Symmetric, so only |x| matters. The crown is at about 0.94, the chin at -0.86.
+  function skull(x, y, z) {
+    x = abs(x);
+    let d = ell(x, y, z, 0, 0.31, -0.13, 0.605, 0.63, 0.735);                       // cranium
+    d = smin(d, ell(x, y, z, 0, 0.17, 0.22, 0.5, 0.5, 0.5), 0.22);                  // forehead
+    d = smin(d, ell(x, y, z, 0, -0.25, 0.27, 0.43, 0.54, 0.42), 0.2);               // face
+    d = smin(d, cone(x, y, z, 0.335, -0.41, 0.03, 0.13, -0.74, 0.45, 0.12, 0.13), 0.2);   // jaw line
+    d = smin(d, cone(x, y, z, 0.35, 0.12, -0.02, 0.325, -0.34, 0.06, 0.175, 0.13), 0.22);     // side of the face, under the ear
+    d = smin(d, ell(x, y, z, 0, -0.735, 0.52, 0.18, 0.12, 0.13), 0.13);             // chin
+    d = smin(d, ell(x, y, z, 0.25, -0.1, 0.45, 0.17, 0.14, 0.17), 0.16);            // cheek
+    d = smin(d, cone(x, y, z, 0, 0.13, 0.665, 0, -0.17, 0.83, 0.04, 0.075), 0.1);   // nose
+    d = smin(d, ell(x, y, z, 0.06, -0.195, 0.765, 0.055, 0.045, 0.06), 0.05);
+    d = smax(d, -ell(x, y, z, 0.2, 0.05, 0.86, 0.15, 0.09, 0.15), 0.16);            // shallow hollows where the eyes would be
+    d = smin(d, cone(x, y, z, 0, -0.4, -0.2, 0, -1.6, -0.36, 0.335, 0.4), 0.16);    // neck
+    return smax(d, -(y + 1.24), 0.05);
+  }
+  // Ear in its own plane: u to the front, v up, w outwards. Curves are splines through a few points.
+  function spline(pts, n) {
+    const out = [], g = (i) => pts[clamp(i, 0, pts.length - 1)];
+    for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < n; k++) {
+      const t = k / n, a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2);
+      out.push(b.map((_, j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t)));
+    }
+    out.push(pts[pts.length - 1].slice()); return out;
+  }
+  const HELIX = spline([[0.02, -0.015, 0.035, 0.018], [0.085, 0.045, 0.045, 0.024], [0.092, 0.15, 0.05, 0.028], [0.03, 0.232, 0.065, 0.03], [-0.07, 0.238, 0.09, 0.031], [-0.15, 0.165, 0.115, 0.03], [-0.172, 0.05, 0.12, 0.028], [-0.145, -0.07, 0.1, 0.027], [-0.085, -0.17, 0.07, 0.03]], 4);
+  const ANTI = spline([[0.03, 0.155, 0.05, 0.016], [-0.045, 0.115, 0.075, 0.022], [-0.088, 0.03, 0.085, 0.025], [-0.075, -0.065, 0.075, 0.025], [-0.015, -0.115, 0.06, 0.027]], 4);
+  const tube = (u, v, w, c) => { let d = 9; for (let i = 0; i < c.length - 1; i++) { const a = c[i], b = c[i + 1]; const e = cone(u, v, w, a[0], a[1], a[2], b[0], b[1], b[2], a[3], b[3]); if (e < d) d = e; } return d; };
+  function pinna(u, v, w) {
+    let d = tube(u, v, w, HELIX);
+    const tilt = w - 0.052 + u * 0.32;                                              // the plate stands off the head towards the back
+    d = smin(d, smax(ell(u, v, 0, -0.035, 0.03, 0, 0.128, 0.215, 1), abs(tilt) - 0.014, 0.02), 0.03);
+    d = smin(d, tube(u, v, w, ANTI), 0.03);
+    d = smin(d, ell(u, v, w, -0.012, -0.2, 0.05, 0.062, 0.07, 0.03), 0.04);         // lobe
+    d = smin(d, ell(u, v, w, 0.078, -0.045, 0.045, 0.03, 0.045, 0.035), 0.03);      // tragus
+    d = smax(d, -ell(u, v, w, 0.012, -0.03, 0.085, 0.058, 0.07, 0.055), 0.03);      // concha
+    return smin(d, ell(u, v, w, -0.01, 0.0, -0.03, 0.105, 0.19, 0.062), 0.05);           // root, inside the head
+  }
+
+  // ---------- meshing: surface nets, visiting only blocks near the surface ----------
+  function mesh(f, lo, hi, cell) {
+    const n = [0, 1, 2].map((i) => Math.ceil((hi[i] - lo[i]) / cell) + 1), [nx, ny, nz] = n, B = 4;
+    const val = new Float32Array(nx * ny * nz).fill(1), at = (i, j, k) => i + nx * (j + ny * k), done = new Uint8Array(nx * ny * nz);
+    const near = cell * B * 1.05;
+    for (let k = 0; k < nz; k += B) for (let j = 0; j < ny; j += B) for (let i = 0; i < nx; i += B) {
+      const c = f(lo[0] + (i + B / 2) * cell, lo[1] + (j + B / 2) * cell, lo[2] + (k + B / 2) * cell);
+      if (abs(c) > near * 1.6) { if (c < 0) for (let z = k; z <= min(k + B, nz - 1); z++) for (let y = j; y <= min(j + B, ny - 1); y++) for (let x = i; x <= min(i + B, nx - 1); x++) if (!done[at(x, y, z)]) val[at(x, y, z)] = -1; continue; }
+      for (let z = k; z <= min(k + B, nz - 1); z++) for (let y = j; y <= min(j + B, ny - 1); y++) for (let x = i; x <= min(i + B, nx - 1); x++) {
+        const q = at(x, y, z); if (!done[q]) { done[q] = 1; val[q] = f(lo[0] + x * cell, lo[1] + y * cell, lo[2] + z * cell); }
+      }
+    }
+    const id = new Int32Array(nx * ny * nz).fill(-1), pos = [], idx = [];
+    for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      let m = 0, c = 0, sx = 0, sy = 0, sz = 0;
+      for (let q = 0; q < 8; q++) if (val[at(i + (q & 1), j + (q >> 1 & 1), k + (q >> 2))] < 0) m |= 1 << q;
+      if (m === 0 || m === 255) continue;
+      for (const [a, b] of EDGES) {
+        if (!((m >> a ^ m >> b) & 1)) continue;
+        const ax = a & 1, ay = a >> 1 & 1, az = a >> 2, bx = b & 1, by = b >> 1 & 1, bz = b >> 2;
+        const va = val[at(i + ax, j + ay, k + az)], vb = val[at(i + bx, j + by, k + bz)], t = va / (va - vb);
+        sx += ax + (bx - ax) * t; sy += ay + (by - ay) * t; sz += az + (bz - az) * t; c++;
+      }
+      id[at(i, j, k)] = pos.length / 3; pos.push(lo[0] + (i + sx / c) * cell, lo[1] + (j + sy / c) * cell, lo[2] + (k + sz / c) * cell);
+    }
+    const quad = (a, b, c, d, flip) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (flip) idx.push(a, c, b, a, d, c); else idx.push(a, b, c, a, c, d); };
+    for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+      const v = val[at(i, j, k)] < 0;
+      if (v !== val[at(i + 1, j, k)] < 0) quad(id[at(i, j - 1, k - 1)], id[at(i, j, k - 1)], id[at(i, j, k)], id[at(i, j - 1, k)], !v);
+      if (v !== val[at(i, j + 1, k)] < 0) quad(id[at(i - 1, j, k - 1)], id[at(i - 1, j, k)], id[at(i, j, k)], id[at(i, j, k - 1)], !v);
+      if (v !== val[at(i, j, k + 1)] < 0) quad(id[at(i - 1, j - 1, k)], id[at(i, j - 1, k)], id[at(i, j, k)], id[at(i - 1, j, k)], !v);
+    }
+    const nrm = new Float32Array(pos.length), e = cell * 0.6;
+    for (let i = 0; i < pos.length; i += 3) {
+      const [x, y, z] = [pos[i], pos[i + 1], pos[i + 2]];
+      const a = f(x + e, y, z) - f(x - e, y, z), b = f(x, y + e, z) - f(x, y - e, z), c = f(x, y, z + e) - f(x, y, z - e), l = hypot(a, b, c) || 1;
+      nrm[i] = a / l; nrm[i + 1] = b / l; nrm[i + 2] = c / l;
+    }
+    return { pos, nrm, idx };
+  }
+  const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+
+  // Round tube through [x, y, z, r] points, with rounded ends.
+  function pipe(pts, sides = 14) {
+    const pos = [], nrm = [], idx = [], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], norm = (a) => { const l = hypot(...a) || 1; return a.map((v) => v / l); };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const rings = [], n = pts.length, dir = (i) => norm(sub(pts[min(n - 1, i + 1)], pts[max(0, i - 1)]));
+    const capR = (i, s) => { const p = pts[i], t = dir(i); for (const a of s < 0 ? [80, 55, 28] : [28, 55, 80]) { const q = a * PI / 180; rings.push({ c: [0, 1, 2].map((j) => p[j] + t[j] * s * p[3] * sin(q)), r: p[3] * cos(q), t, k: s * sin(q) }); } };
+    capR(0, -1); for (let i = 0; i < n; i++) rings.push({ c: pts[i], r: pts[i][3], t: dir(i), k: 0 }); capR(n - 1, 1);
+    let up = abs(rings[0].t[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    rings.forEach((g, i) => {
+      const s = norm(cross(g.t, up)), u = cross(s, g.t); up = u;
+      for (let j = 0; j < sides; j++) {
+        const a = j / sides * 2 * PI, o = [0, 1, 2].map((q) => s[q] * cos(a) + u[q] * sin(a)), kk = sqrt(max(0, 1 - g.k * g.k));
+        pos.push(...[0, 1, 2].map((q) => g.c[q] + o[q] * g.r)); nrm.push(...[0, 1, 2].map((q) => o[q] * kk + g.t[q] * g.k));
+        if (i) { const p = (i - 1) * sides, c = i * sides, j2 = (j + 1) % sides; idx.push(p + j, c + j, c + j2, p + j, c + j2, p + j2); }
+      }
+    });
+    return { pos, nrm, idx };
+  }
+
+  // Ear plane -> head space for the ear on the +x side (the left one).
+  const EAR = { x: 0.572, y: -0.02, z: -0.09, s: 0.96, tilt: -0.16 };
+  const place = ([u, v, w]) => { const c = cos(EAR.tilt), s = sin(EAR.tilt); return [EAR.x + w * EAR.s, EAR.y + (v * c - u * s) * EAR.s, EAR.z + (u * c + v * s) * EAR.s]; };
+  const placeN = ([u, v, w]) => { const c = cos(EAR.tilt), s = sin(EAR.tilt); return [w, v * c - u * s, u * c + v * s]; };
+  function put(m, side, part, out, skipPlace) {
+    const base = out.v.length / 7;
+    for (let i = 0; i < m.pos.length; i += 3) {
+      let p = [m.pos[i], m.pos[i + 1], m.pos[i + 2]], q = [m.nrm[i], m.nrm[i + 1], m.nrm[i + 2]];
+      if (!skipPlace) { p = place(p); q = placeN(q); }
+      out.v.push(p[0] * side, p[1], p[2], q[0] * side, q[1], q[2], part);
+    }
+    for (const i of m.idx) out.i.push(base + i);
+  }
+  let built = null, sk = null, pn = null;
+  // Builds one part per call, so no frame is held up for long; true when the model is complete.
+  function step() {
+    if (!sk) { sk = mesh(skull, [-0.72, -1.32, -1.0], [0.72, 1.02, 1.0], 0.036); return false; }
+    if (!pn) { pn = mesh(pinna, [-0.25, -0.33, -0.05], [0.17, 0.33, 0.2], 0.0125); return false; }
+    return !!build();
+  }
+  function build() {
+    if (built) return built;
+    while (!pn) step();
+    const groups = {}, group = (name, fn) => { const o = { v: [], i: [] }; fn(o); groups[name] = o; };
+    group('head', (o) => put(sk, 1, 0, o, true));
+    // Hearing aid: a curved body resting behind the ear, a thin wire over the top and a dome in the canal.
+    const body = pipe(spline([[-0.045, 0.262, 0.05, 0.03], [-0.135, 0.255, 0.045, 0.044], [-0.212, 0.165, 0.04, 0.054], [-0.235, 0.04, 0.035, 0.058], [-0.2, -0.085, 0.03, 0.05]], 6), 18);
+    const wire = pipe(spline([[-0.045, 0.262, 0.05, 0.012], [0.045, 0.27, 0.07, 0.011], [0.118, 0.19, 0.105, 0.011], [0.112, 0.06, 0.125, 0.011], [0.055, -0.02, 0.105, 0.012]], 6), 10);
+    const dome = pipe([[0.05, -0.025, 0.105, 0.026], [0.03, -0.03, 0.07, 0.036]], 14);
+    // Wired bud: a round head in the concha, a stem and its cable.
+    const bud = pipe([[0.012, -0.03, 0.055, 0.045], [0.03, -0.035, 0.115, 0.052]], 18);
+    const stem = pipe(spline([[0.036, -0.05, 0.128, 0.026], [0.046, -0.16, 0.135, 0.025], [0.052, -0.27, 0.135, 0.022]], 4), 14);
+    const cable = pipe(spline([[0.052, -0.27, 0.135, 0.0105], [0.06, -0.42, 0.13, 0.0105], [0.13, -0.62, 0.05, 0.0105], [0.2, -0.86, -0.06, 0.0105], [0.16, -1.3, -0.12, 0.0105]], 7), 8);
+    for (const [k, s] of [['L', 1], ['R', -1]]) {
+      const e = s > 0 ? 1 : 2, d = s > 0 ? 3 : 4;
+      group('ear' + k, (o) => put(pn, s, e, o));
+      group('aid' + k, (o) => { put(body, s, d, o); put(wire, s, d, o); put(dome, s, d, o); });
+      group('bud' + k, (o) => { put(bud, s, d, o); put(stem, s, d, o); put(cable, s, d, o); });
+    }
+    return (built = groups);
+  }
+
+  // ---------- drawing ----------
+  const VS = `#version 300 es
+  layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in float part;
+  uniform mat3 rot; uniform vec4 fit; uniform float persp;
+  out vec3 vn; out vec3 vp; flat out float vpart;
+  void main() { vec3 q = rot * (p - vec3(0., -.03, -.02)); vn = rot * n; vp = p; vpart = part;
+    float w = 1. - q.z * persp; gl_Position = vec4(q.xy * fit.zw + fit.xy * w, -q.z * .3 * w, w); }`;
+  const FS = `#version 300 es
+  precision highp float; in vec3 vn; in vec3 vp; flat in float vpart;
+  uniform vec3 earL, earR;
+  layout(location=0) out vec4 a; layout(location=1) out vec4 b;
+  void main() { vec3 n = normalize(vn); a = vec4(n * .5 + .5, (vpart + 1.) / 8.);
+    vec2 d = clamp(vec2(distance(vp, earL), distance(vp, earR)) / 2., 0., .999) * 255., i = floor(d); b = vec4(i / 255., d - i).xzyw; }`;
+  const QV = `#version 300 es
+  void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1.; gl_Position = vec4(p, 0., 1.); }`;
+  const QF = `#version 300 es
+  precision highp float; precision highp sampler2D;
+  uniform sampler2D A, B, D; uniform vec2 org, lim; uniform float ss, wide, boxH;
+  uniform vec3 cL, cR, cLine; uniform vec2 earOn, devOn; uniform float env[32]; uniform vec2 gain, ping; uniform float grid, dim;
+  out vec4 o;
+  float dep(ivec2 q) { return texelFetch(D, q, 0).r; }
+  float hist(float t) { float f = clamp(t, 0., 1.) * 31.; int i = int(f); return mix(env[i], env[min(i + 1, 31)], fract(f)); }
+  // One family of rings around an ear: thin lines at equal distances, lit by the sound that left the ear a moment ago.
+  vec2 rings(float d, float g, float pg) {
+    float k = d / .078, w = min(fwidth(k), .6) * wide, l = 1. - smoothstep(w * .5, w * 1.6, abs(fract(k) - .5));
+    float fall = exp(-d * .8), s = hist(d / 1.25) * g * fall, p = pg > 0. ? exp(-pow((d - pg) / .1, 2.)) * max(0., 1. - pg / 1.9) : 0.;
+    return vec2(l * (s * 1.6 + p * 1.5), l * fall);
+  }
+  void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy - org) * int(ss), sz = ivec2(lim);   // the textures only grow: beyond lim is an older picture
+    int S = int(ss); float inv = 1. / (ss * ss);
+    vec3 cov = vec3(0.), nh = vec3(0.), nd = vec3(0.), lc = vec3(0.); vec2 dist = vec2(0.); float line = 0., left = 0.;   // cov: head, ears, devices
+    for (int j = 0; j < S; j++) for (int i = 0; i < S; i++) {
+      ivec2 c = q + ivec2(i, j); vec4 A0 = texelFetch(A, c, 0); int p0 = int(A0.a * 8. + .5); float d0 = dep(c); vec3 n0 = A0.rgb * 2. - 1.;
+      vec4 B0 = texelFetch(B, c, 0);
+      if (p0 == 1) { cov.x += 1.; nh += n0; dist += (B0.xz * 255. + B0.yw) / 255. * 2.; }
+      else if (p0 > 3) { cov.z += 1.; nd += n0; if (p0 == 4) left += 1.; }
+      else if (p0 > 0) { cov.y += 1.; nh += n0; if (p0 == 2) left += 1.; }
+      float R = wide * ss, hit = 0., soft = 0.; int best = p0; float bd = p0 > 0 ? d0 : 2.;
+      for (int k = 0; k < 12; k++) {
+        float t = float(k) * .5236; ivec2 r = clamp(c + ivec2(round(vec2(cos(t), sin(t)) * R)), ivec2(0), sz - 1);
+        vec4 A1 = texelFetch(A, r, 0); int p1 = int(A1.a * 8. + .5); float d1 = dep(r);
+        if (p1 != p0) { hit += 1.; if (p1 > 0 && d1 < bd) { bd = d1; best = p1; } }
+        else if (p0 > 0) {
+          vec3 n1 = A1.rgb * 2. - 1.; float slope = .0035 + .006 * (1. - min(abs(n0.z), abs(n1.z)));
+          if (abs(d1 - d0) > slope * (p0 == 1 ? 3. : 1.6) * wide) hit += 1.;
+          else if (p0 == 2 || p0 == 3) soft += smoothstep(.06, .4, 1. - dot(n0, n1));
+        }
+      }
+      float e = max(smoothstep(.0, .34, hit / 12.), smoothstep(.06, .5, soft / 12.) * .8);
+      line += e; lc += (best == 2 ? mix(cLine, cL, earOn.x) : best == 3 ? mix(cLine, cR, earOn.y) : cLine) * e;
+    }
+    float n = max(cov.x + cov.y, 1.); vec2 d = dist / max(cov.x, 1.);
+    vec2 l = rings(d.x, gain.x, ping.x), r = rings(d.y, gain.y, ping.y);
+    cov *= inv; line *= inv; lc *= inv; left = left * inv / max(cov.y + cov.z, .001);
+    vec3 fill = vec3(.018, .018, .022) + vec3(.13, .13, .15) * pow(1. - clamp(normalize(nh / n + 1e-4).z, 0., 1.), 2.6), head = fill;
+    float side = smoothstep(-.24, .24, d.y - d.x); head += cL * l.x + cR * r.x + (l.y * side + r.y * (1. - side)) * grid;
+    vec3 ear = fill + (left > .5 ? cL * earOn.x : cR * earOn.y) * .12;
+    float lit = .5 + .5 * dot(normalize(nd + 1e-4), normalize(vec3(-.35, .75, .55)));
+    vec3 dev = mix(vec3(.4, .4, .44), vec3(.97, .97, 1.), lit); dev = mix(vec3(1., .69, .13) * (.35 + .65 * lit), dev, left > .5 ? devOn.x : devOn.y);
+    vec3 rgb = lc * (1. - cov.z) + (head * cov.x + ear * cov.y) * (1. - line) + dev * cov.z * (1. - line * .3);
+    float foot = smoothstep(.0, .2, (gl_FragCoord.y - org.y) / boxH);
+    o = vec4(rgb, max(line, cov.x + cov.y + cov.z)) * dim * foot;
+  }`;
+  const hexed = {}, hex = (h) => hexed[h] || (hexed[h] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255));
+
+  function create(canvas) {
+    const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: 'low-power', failIfMajorPerformanceCaveat: true });
+    if (!gl) return null;
+    const prog = (v, f) => {
+      const p = gl.createProgram();
+      for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
+      gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i).name; u[a.replace('[0]', '')] = gl.getUniformLocation(p, a); }
+      return { p, u };
+    };
+    const P1 = prog(VS, FS), P2 = prog(QV, QF), G = build(), parts = {}, none = gl.createVertexArray();
+    for (const k in G) {
+      const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(G[k].v), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(G[k].i), gl.STATIC_DRAW);
+      [[0, 3, 0], [1, 3, 12], [2, 1, 24]].forEach(([l, n, o]) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 28, o); });
+      parts[k] = { vao, n: G[k].i.length };
+    }
+    const fb = gl.createFramebuffer(), tex = [0, 1, 2].map(() => gl.createTexture()); let tw = 0, th = 0;
+    function target(w, h) {
+      if (w <= tw && h <= th) return;
+      tw = max(w, tw); th = max(h, th);
+      tex.forEach((t, i) => {
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        if (i < 2) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, tw, th, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex[0], 0); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, tex[1], 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex[2], 0); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    }
+    const PERSP = 0.13, SPANY = 2.12, eye = { L: place([0.02, -0.02, 0.1]), R: place([0.02, -0.02, 0.1]) }; eye.R[0] *= -1;
+    let cssW = 0, cssH = 0;                                                       // asking the canvas for its size forces layout: ask once per place
+    const me = {
+      resize() { cssW = 0; },
+      view: { x: 166, y: 110, h: 200, yaw: 0, pitch: 0.06 },
+      // left / right: null, 'aid' or 'bud'; okL / okR: 1 = connected, 0 = not; onL / onR: how much of its colour an ear shows;
+      // env: 32 levels, newest first; gainL / gainR: loudness of the rings; pingL / pingR: distance of the "chosen" ring, 0 = none
+      look: { left: null, right: null, okL: 1, okR: 1, onL: 1, onR: 1, env: new Float32Array(32), gainL: 0, gainR: 0, pingL: 0, pingR: 0, grid: 0.05, line: 1.05, dim: 1, colL: '#2d8cff', colR: '#ff7a2a', colLine: '#f2f2f6' },
+      rot() { const { yaw, pitch } = me.view, y = yaw + PI, c = cos(y), s = sin(y), cp = cos(pitch), sp = sin(pitch); return [c, 0, s, 0, 1, 0, -s, 0, c].reduce((_, __, i, m) => (i ? _ : [m[0], m[1], m[2], sp * -m[6], cp, sp * -m[8], cp * m[6], sp, cp * m[8]]), 0); },
+      project(p) { const r = me.rot(), v = me.view, q = [p[0], p[1] + 0.03, p[2] + 0.02], e = [0, 1, 2].map((i) => r[i * 3] * q[0] + r[i * 3 + 1] * q[1] + r[i * 3 + 2] * q[2]), w = 1 - e[2] * PERSP, k = v.h / SPANY; return { x: v.x + e[0] * k / w, y: v.y - e[1] * k / w, z: e[2] }; },
+      ear(k) { const p = me.project(eye[k]), side = k === 'L' ? 1 : -1, r = me.rot(); return { x: p.x, y: p.y, front: clamp((r[6] * side) * 2.4 + 0.75, 0, 1) }; },
+      draw() {
+        if (!cssW) { cssW = canvas.clientWidth; cssH = canvas.clientHeight; }
+        const dpr = me.dpr || min(2, window.devicePixelRatio || 1), W = Math.round(cssW * dpr), H = Math.round(cssH * dpr);
+        if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        const v = me.view, L = me.look; if (L.dim <= 0.003 || v.h < 8) return;
+        // only the box around the head is drawn
+        const half = v.h * 0.5 * dpr, x0 = max(0, floor(v.x * dpr - half)), x1 = min(W, Math.ceil(v.x * dpr + half)), y0 = max(0, floor(H - (v.y * dpr + half * 1.02))), y1 = min(H, Math.ceil(H - (v.y * dpr - half * 1.02))), w = x1 - x0, h = y1 - y0;
+        if (w < 2 || h < 2) return;
+        const ss = dpr < 1.5 ? 3 : 2; target(w * ss, h * ss);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w * ss, h * ss); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, w * ss, h * ss); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const k = v.h / SPANY * dpr; gl.useProgram(P1.p);
+        gl.uniformMatrix3fv(P1.u.rot, true, me.rot()); gl.uniform1f(P1.u.persp, PERSP); gl.uniform3fv(P1.u.earL, eye.L); gl.uniform3fv(P1.u.earR, eye.R);
+        gl.uniform4f(P1.u.fit, (v.x * dpr - x0) / w * 2 - 1, (H - v.y * dpr - y0) / h * 2 - 1, k / w * 2, k / h * 2);
+        for (const n of ['head', 'earL', 'earR', L.left && L.left + 'L', L.right && L.right + 'R']) if (n) { gl.bindVertexArray(parts[n].vao); gl.drawElements(gl.TRIANGLES, parts[n].n, gl.UNSIGNED_INT, 0); }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(x0, y0, w, h); gl.scissor(x0, y0, w, h); gl.disable(gl.DEPTH_TEST);
+        gl.useProgram(P2.p); gl.bindVertexArray(none); const u = P2.u;
+        tex.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i([u.A, u.B, u.D][i], i); });
+        gl.uniform2f(u.org, x0, y0); gl.uniform2f(u.lim, w * ss, h * ss); gl.uniform1f(u.ss, ss); gl.uniform1f(u.boxH, v.h * dpr); gl.uniform1f(u.wide, L.line * dpr * 0.62);
+        gl.uniform3fv(u.cL, hex(L.colL)); gl.uniform3fv(u.cR, hex(L.colR)); gl.uniform3fv(u.cLine, hex(L.colLine));
+        gl.uniform2f(u.earOn, L.onL, L.onR); gl.uniform2f(u.devOn, L.okL, L.okR); gl.uniform1fv(u.env, L.env); gl.uniform2f(u.gain, L.gainL, L.gainR); gl.uniform2f(u.ping, L.pingL, L.pingR);
+        gl.uniform1f(u.grid, L.grid); gl.uniform1f(u.dim, L.dim); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.disable(gl.SCISSOR_TEST);
+      },
+    };
+    return me;
+  }
+  return { create, step };
+})();
+</script>
+<script>
+/* Bridge between this UI and the Rust host.
+
+UI -> host: window.ipc.postMessage(<string>). Plain strings, fields separated by ':'.
+  ready            UI finished loading; the host answers with a state push
+  offset:<int>     delay in ms, -500..500 (positive: the right ear waits; negative: the left ear waits; the ear that waits is the wired one, the other is the Bluetooth / hearing-aid one)
+  vol:L:<int>      left ear volume, percent 0..200
+  vol:R:<int>      right ear volume, percent 0..200
+  devices          start sending the device list: now, and again whenever the list or a Bluetooth link state changes (a device plugged in or out,
+                   a Bluetooth link going up or down), through window.duoear.devices([...]). The host never lists the audio source device.
+                   The UI sends it when the setup screen opens.
+  devices:off      stop sending it. The UI sends it when the setup screen closes (saved or cancelled).
+  busy:<0|1>       1 = the setup screen is open, with edits not yet saved: the page must not be thrown away; 0 = it is closed
+  profile:save:<json>
+                   {"profiles":[{"id":string|null,"name":string,"left":string|null,"right":string|null}, ...],"active":<index into that array>}
+                   The whole edited list (the host replaces its list with it; id null = a new profile, a missing id = a deleted one) and which of them
+                   becomes the active one (`active` is an index into that array). left / right are full device names. The host answers with a state push.
+                   A profile also owns the delay, the two volumes and the channel mode: the host stores them with the profile
+                   (a new one starts from the current values) and loads the active profile's values into the state when the active profile changes.
+                   The swap of two ears that want the same device is done by the UI before it saves.
+  stereo:<0|1>     1 = stereo, 0 = mono
+  power:<0|1>      DuoEar on/off
+  tick:<0|1>       test tick on/off
+  lock:<0|1>       lock the delay
+  set:autostart:<0|1>  settings: start with Windows
+  set:output:<0|1>     settings: manage the Windows default output
+  set:lowlat:<0|1>     settings: low latency for LE Audio
+  set:language:<auto|tr|en>  settings: the language of the program
+  set:live:<0|1>       settings: the tray icon moves with the sound
+  set:notes:<0|1>      settings: cards by the tray
+  source:<name>    settings: the full name of the output Windows plays into (the name may hold ':')
+  win:gone         the closing animation is over (after leave)
+  note:done        the card by the tray is over
+  note:open        the card was clicked: open the window
+  win:drag         start dragging the window
+  win:close        close button or Esc (the host hides the window to the tray)
+  (dev:L / dev:R are gone: devices are chosen in the setup screen and travel inside profile:save.)
+
+host -> UI (the host evaluates these calls):
+  window.duoear.state(obj)   after `ready` and whenever anything in obj changed
+  window.duoear.level(v)     source peak level 0..1, about 60 times a second while the window is visible and DuoEar is on; in silence one final 0 is enough
+  window.duoear.openSetup()  the host asks the UI to open the setup screen (tray menu); it does what a click on the profile bar does, and nothing if setup is already open
+  window.duoear.enter(x, y)  the window was just shown: come out of the tray icon, whose middle is at (x, y) in page px
+  window.duoear.leave(x, y)  go back into it, then send win:gone
+  window.duoear.note(n, x, y)  the window was shown small: play the card for what changed, then send note:done. n is one of
+                             { kind: "power", on }, { kind: "profile", name }, { kind: "lost"|"back", ear: "L"|"R", label }, { kind: "tick", on }, { kind: "delay", ms }
+  window.duoear.devices(list)  array of { "name": string, "bt": true|false|null, "le": bool, "label": string }: the full output device name, whether the device is
+                             Bluetooth with its link up (true), Bluetooth with its link down (false) or not a Bluetooth device (null),
+                             whether it is attached over LE Audio,
+                             and its short display name made by the host ("Phonak", "EarPods", "JBL Flip 4"; shown in the setup screen and the profile bar;
+                             a missing or empty label falls back to the text inside the name's outer parentheses, or the whole name).
+                             Sent after `devices` and again whenever the list or a Bluetooth link state changes, until `devices:off`.
+
+state object:
+  { "power": bool, "busy": bool, "offset": int (-500..500), "leUnset": bool, "volL": int, "volR": int, "stereo": bool, "tick": bool, "locked": bool,
+    "left":  { "label": string, "name": string|null, "state": "playing"|"missing"|"error"|"unused"|"idle", "le": bool },
+    "right": { "label": string, "name": string|null, "state": same },
+    "sink":  { "label": string, "name": string|null, "state": same },
+    "error": string|null,
+    "profiles": [ { "id": string, "name": string, "left": string|null, "right": string|null } ],
+    "profile": string|null,   id of the active profile, null when there is none
+    "settings": { "autostart": bool|null, "live": bool, "notes": bool, "language": "auto"|"tr"|"en", "output": bool|null, "lowlat": bool|null (null = not on this platform), "source": string,
+                  "sources": [ { "name": string, "label": string, "on": bool } ], "version": string },
+    "lang": "tr"|"en",       the language to speak now
+    "setup": bool }           true = there is no profile yet: the UI opens the setup screen by itself (first launch)
+  left / right = the devices in the left / right ear (either may be the Bluetooth one) of the active profile, sink = the output Windows plays into (the audio source).
+  "offset" is the delay in effect: LE Audio has its own. "leUnset" = LE Audio plays but its delay was never set, so the classic one is used.
+  "le" = the device plays over Bluetooth LE Audio.
+  "idle" = not running (off or still starting): show it as normal, never as a fault.
+  "label" is a short display name made by the host such as "Phonak" or "EarPods".
+  "name" is the resolved full device name, or null when unknown.
+*/
+const $ = (id) => document.getElementById(id);
+const TAU = Math.PI * 2, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
+// Both languages stand side by side where they are used; `lang` follows the host.
+let lang = 'tr';
+const T = (tr, en) => (lang === 'en' ? en : tr);
+const app = $('app'), knob = $('dial'), grip = $('grip'), rot = $('rot');
+const COL = { gec: '#3bd16f', sol: '#2d8cff', sag: '#ff7a2a', mod: '#ececf0' };
+const RGB = { gec: '59,209,111', sol: '45,140,255', sag: '255,122,42', mod: '236,236,240' };
+const AMBER = '#ffb020', AMBER_RGB = '255,176,32';
+const ui = { power: false, bootAt: performance.now(), locked: false, stereo: false, d: 0, leUnset: false, vl: 100, vr: 100, tick: false, busy: false,
+  mode: 'gec', modeAt: -1e9, sweep: -1e9, nopeAt: -1e9,
+  left: { label: '', name: null, state: 'idle' }, right: { label: '', name: null, state: 'idle' }, sink: { label: '', name: null, state: 'idle' }, err: null,
+  prefs: {},                             // the settings screen: { autostart, output, lowlat, source, sources, version }, null for what the platform does not have
+  profiles: [], profile: null,           // the host's profile list and the id of the active profile (null: none yet)
+  devs: null, btKnown: {},               // output devices from the host, null until the first list arrives; btKnown: names that were seen as Bluetooth
+  openOnPush: false };                   // preview only: open the setup screen with the first state push
+
+// ---------- drawing on demand ----------
+// Frames are requested only while something moves; wake() is called by whatever can change the picture.
+let raf = 0, dirty = true, asleep = false, oledMoves = false, soundAt = -1e9;
+const schedule = () => { if (!raf && !document.hidden) raf = requestAnimationFrame(frame); };
+const wake = () => { dirty = true; schedule(); };
+
+// ---------- keys ----------
+const svg = (d, w = 1.9, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const key = (attr, label, title, color, d) => `<div class="k" style="--c: var(--${color})"><i class="pip"></i><span class="well"><button class="rk" ${attr} data-a="${label}">${svg(d)}</button></span><span class="t" data-t="${title}"></span></div>`;
+const G_L = '<path d="M8.8 5.5v13h7"/>', G_R = '<path d="M8.4 18.5v-13h4.3a3.6 3.6 0 0 1 0 7.2H8.4M12.7 12.7l3.5 5.8"/>';
+$('keys').innerHTML = key('data-m="gec"', 'Gecikme|Delay', 'Gecikme|Delay', 'green', '<path d="M6 5.5v13M18 5.5v13M9.5 12h5.5M12.6 9.2l2.8 2.8-2.8 2.8"/>')
+  + key('data-m="sol"', 'Sol kulak sesi|Left ear volume', 'Sol|Left', 'blue', G_L) + key('data-m="sag"', 'Sağ kulak sesi|Right ear volume', 'Sağ|Right', 'orange', G_R)
+  + key('data-m="mod"', 'Kanal|Channel', 'Kanal|Channel', 'white', '<circle cx="9.3" cy="12" r="5.3"/><circle cx="14.7" cy="12" r="5.3"/>')
+  + key('id="tik"', 'Test tıkı|Test tick', 'Tık|Tick', 'orange', '<circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/><path d="M7.2 6.8a7.3 7.3 0 0 0 0 10.4M16.8 6.8a7.3 7.3 0 0 1 0 10.4"/>')
+  + key('id="lock"', 'Gecikmeyi kilitle|Lock the delay', 'Kilit|Lock', 'white', '<rect x="6.2" y="10.8" width="11.6" height="8" rx="1.8"/><path d="M9 10.8V8.2a3 3 0 0 1 6 0v2.6"/>');
+$('skeys').innerHTML = key('id="sk-sol" data-s="sol"', 'Sol kulağı göster|Show the left ear', 'Sol|Left', 'blue', G_L) + key('id="sk-sag" data-s="sag"', 'Sağ kulağı göster|Show the right ear', 'Sağ|Right', 'orange', G_R)
+  + key('id="sk-yeni" data-s="yeni"', 'Yeni profil|New profile', 'Yeni|New', 'white', '<path d="M12 6v12M6 12h12"/>')
+  + key('id="sk-sil" data-s="sil"', 'Profili sil|Delete the profile', 'Sil|Delete', 'white', '<path d="M6 7.5h12M9.5 7.5V5.5h5v2M8 7.5l.8 11h6.4l.8-11M10.6 11v5M13.4 11v5"/>')
+  + key('id="sk-vazgec" data-s="vazgec"', 'Vazgeç|Cancel', 'Vazgeç|Cancel', 'white', '<path d="M7 7l10 10M17 7L7 17"/>')
+  + key('id="sk-kaydet" data-s="kaydet"', 'Kaydet|Save', 'Kaydet|Save', 'green', '<path d="M6 12.5l4 4 8-9"/>');
+
+// One dial, four parameters. `per` is dial degrees per unit.
+const acc = { v: 0, mode: '' };
+const MODES = {
+  gec: { label: 'Gecikme|Delay', unit: 'milisaniye|milliseconds', min: -500, max: 500, per: 0.6, step: 1, get: () => ui.d, set: (v) => { const n = clamp(Math.round(v), -500, 500); if (n !== ui.d) { ui.d = n; send('offset:' + n); touch('offset'); } }, angle: () => ui.d * 0.6 },
+  sol: { label: 'Sol kulak sesi|Left ear volume', unit: 'yüzde|percent', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vl, set: (v) => { const n = Math.round(v); if (n !== ui.vl) { ui.vl = n; send('vol:L:' + n); touch('volL'); } }, angle: () => -135 + ui.vl * 1.35 },
+  sag: { label: 'Sağ kulak sesi|Right ear volume', unit: 'yüzde|percent', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vr, set: (v) => { const n = Math.round(v); if (n !== ui.vr) { ui.vr = n; send('vol:R:' + n); touch('volR'); } }, angle: () => -135 + ui.vr * 1.35 },
+  mod: { label: 'Kanal|Channel', unit: '', min: 0, max: 1, per: 90, step: 1, get: () => +ui.stereo, set: (v) => { const st = v >= 0.5; if (st !== ui.stereo) { ui.stereo = st; send('stereo:' + +st); touch('stereo'); } }, angle: () => (ui.stereo ? 45 : -45) },
+};
+
+// Fixed text carries both languages: data-t="Türkçe|English" for the content, data-a for the label.
+const both = (s) => { const i = s.indexOf('|'); return i < 0 ? s : T(s.slice(0, i), s.slice(i + 1)); };
+function relabel() {
+  document.documentElement.lang = lang;
+  for (const e of document.querySelectorAll('[data-t]')) e.textContent = both(e.dataset.t);
+  for (const e of document.querySelectorAll('[data-a]')) e.setAttribute('aria-label', both(e.dataset.a));
+  $('gear').title = both($('gear').dataset.a);
+}
+
+// ---------- host link ----------
+const send = (msg) => { if (window.ipc) window.ipc.postMessage(msg); };
+const local = {};                       // field -> time of the last local change
+let pushed = null, reapplyTimer = 0;    // the last state object the host pushed
+function touch(field) {
+  local[field] = performance.now();
+  clearTimeout(reapplyTimer);
+  reapplyTimer = setTimeout(() => { if (pushed) apply(pushed, true); }, 450);   // the UI always ends up agreeing with the host
+}
+// An ear counts as absent when its device is missing, not selected, or in error. "idle" (off or starting) is normal.
+const isAbs = (e) => e.state === 'missing' || e.state === 'unused' || e.state === 'error';
+const word = (state) => ({ missing: T('bağlı değil', 'not connected'), unused: T('seçilmedi', 'not set'), error: T('hata verdi', 'has an error') }[state]);
+let again = !!window.duoearAgain;                                               // the host threw the page away while hidden and built it anew: DuoEar did not just start
+function apply(s, force) {
+  const now = performance.now(), ok = (f) => force || now - (local[f] ?? -1e9) >= 400;   // skip fields the user just changed
+  if (s.lang && s.lang !== lang) { lang = s.lang === 'en' ? 'en' : 'tr'; relabel(); refresh(); if (su.open && !su.editing) renderChips(); pf.key = ''; }
+  if (ok('power') && s.power != null) { const p = !!s.power; if (p && !ui.power) ui.bootAt = again ? now - 2000 : now; ui.power = p; again = false; }
+  if (ok('offset') && s.offset != null) ui.d = clamp(Math.round(s.offset), -500, 500);
+  if (ok('offset') && s.leUnset != null) ui.leUnset = !!s.leUnset;
+  if (ok('volL') && s.volL != null) ui.vl = clamp(Math.round(s.volL), 0, 200);
+  if (ok('volR') && s.volR != null) ui.vr = clamp(Math.round(s.volR), 0, 200);
+  if (ok('stereo') && s.stereo != null) ui.stereo = !!s.stereo;
+  if (ok('locked') && s.locked != null) ui.locked = !!s.locked;
+  if (ok('tick') && s.tick != null) ui.tick = !!s.tick;
+  if (s.busy != null) ui.busy = !!s.busy;
+  if (s.left) ui.left = s.left;
+  if (s.right) ui.right = s.right;
+  if (s.sink) ui.sink = s.sink;
+  if (Array.isArray(s.profiles)) ui.profiles = s.profiles.map((p) => ({ id: p.id ?? null, name: String(p.name ?? ''), left: p.left ?? null, right: p.right ?? null }));
+  if (s.profile !== undefined) ui.profile = s.profile;
+  if (s.settings && ok('prefs')) ui.prefs = s.settings;
+  ui.err = s.error ?? null;
+  if (s.setup === true) scheduleFirst();                          // no profile yet: first launch
+  if (ui.openOnPush) { ui.openOnPush = false; openSetup({ instant: true, first: s.setup === true }); }
+  sync();
+}
+// First launch: the setup screen opens by itself once the start-up animation is over.
+function scheduleFirst() {
+  if (su.open || firstTimer || performance.now() - su.savedAt < 1500) return;
+  const wait = ui.power ? Math.max(0, ui.bootAt + BOOT * 1000 + 250 - performance.now()) : 0;
+  firstTimer = setTimeout(() => { firstTimer = 0; if (!su.open && pushed && pushed.setup === true) openSetup({ first: true }); }, wait);
+}
+const lvl = { v: 0, t: -1e9 };
+window.duoear = {
+  state(s) { if (!s || typeof s !== 'object') return; pushed = s; apply(s, false); },
+  level(v) { lvl.v = Math.max(0, +v || 0); lvl.t = performance.now(); if (lvl.v > 0) schedule(); },   // silence needs no frame: the history decays by itself
+  openSetup() { openSetup(); },                                   // the host (tray menu) asks for the setup screen; no effect when it is already open
+  devices(list) {
+    const had = ui.devs && new Set(ui.devs.filter((d) => d.bt !== false).map((d) => d.name));
+    ui.devs = Array.isArray(list) ? list.map((d) => (typeof d === 'string' ? { name: d, bt: null, le: false, label: '' } : { name: String(d.name), bt: d.bt == null ? null : !!d.bt, le: !!d.le, label: d.label == null ? '' : String(d.label).trim() })) : [];
+    for (const d of ui.devs) if (d.bt != null) ui.btKnown[d.name] = true;
+    if (had && su.open) for (const d of ui.devs) if (d.bt !== false && !had.has(d.name)) su.fresh[d.name] = performance.now();   // plugged in while the user is looking: point at it
+    if (su.open) refresh(); else if (!pf.open) send('devices:off');             // the list was only wanted once, to know which ear is the Bluetooth one
+    wake();
+  },
+};
+
+// ---------- live level ----------
+// The display auto-ranges: `ref` is the loudest recent level. It jumps up at once and falls back with a time constant of about 3 s (floor 0.02).
+let NOW = 0, ref = 0.02, refAt = 0;
+const hist = [];
+function sample(now) {
+  const gap = refAt ? Math.max(0, (now - refAt) / 1000) : 0, dt = Math.min(gap, 0.25); refAt = now;
+  let v = now - lvl.t < 120 ? lvl.v : 0;                          // a level older than 120 ms is silence
+  ref = Math.max(0.02, v, ref * Math.exp(-gap / 3));                  // the whole gap: it goes on falling while no frames are drawn
+  v = Math.min(1, Math.pow(v / ref, 1.6));
+  const prev = hist.length ? hist[hist.length - 1].v : 0;
+  const out = Math.max(v, prev * Math.exp(-dt / 0.075));          // fast attack, short release, the same at every refresh rate
+  hist.push({ t: now, v: out < 0.001 ? 0 : out });                // a tail far too small to see ends here
+  if (out >= 0.001) soundAt = now;
+  while (hist.length && now - hist[0].t > 1400) hist.shift();
+}
+// Signal level `ago` milliseconds in the past (0 = right now).
+function env(ago) { const t = NOW - ago; for (let i = hist.length - 1; i >= 0; i--) if (hist[i].t <= t) return hist[i].v; return 0; }
+
+// ---------- controls ----------
+function setMode(m) {
+  if (!ui.power || m === ui.mode) return;
+  ui.mode = m; ui.modeAt = performance.now(); sync(true);
+}
+function toggleLock() {
+  if (!ui.power) return; ui.locked = !ui.locked; send('lock:' + +ui.locked); touch('locked');
+  if (ui.locked) { ui.sweep = performance.now(); if (ui.mode !== 'gec') { ui.mode = 'gec'; ui.modeAt = performance.now(); } }
+  sync(true);
+}
+function toggleTick() { if (!ui.power) return; ui.tick = !ui.tick; send('tick:' + +ui.tick); touch('tick'); sync(); }
+function togglePower() {
+  ui.power = !ui.power; send('power:' + +ui.power); touch('power');
+  if (ui.power) ui.bootAt = performance.now(); else if (ui.tick) { ui.tick = false; touch('tick'); }
+  sync();
+}
+function nope() {
+  const now = performance.now(); if (now - ui.nopeAt < 380) return;
+  ui.nopeAt = now; knob.classList.remove('nope'); void knob.offsetWidth; knob.classList.add('nope');
+}
+function turn(dv, drag) {
+  if (!ui.power) return;
+  if (ui.mode === 'gec' && ui.locked) { nope(); return; }
+  const m = MODES[ui.mode], was = +ui.stereo;
+  if (!drag || acc.mode !== ui.mode) { acc.v = m.get(); acc.mode = ui.mode; }  // also when a key changed the mode in the middle of a drag
+  acc.v = clamp(acc.v + dv, m.min, m.max);
+  m.set(acc.v);
+  // The channel switch has two positions: it springs across, then needs a real turn back to flip again.
+  const flip = ui.mode === 'mod' && +ui.stereo !== was; if (flip) acc.v = +ui.stereo;
+  sync(flip);
+}
+function sync(anim) {
+  wake();
+  const m = MODES[ui.mode], a = m.angle();
+  for (const el of [grip, rot]) { el.classList.toggle('anim', !!anim); el.style.transform = `rotate(${a}deg)`; }
+  app.classList.toggle('off', !ui.power);
+  app.style.setProperty('--mc', ui.mode === 'gec' && ui.locked ? COL.mod : COL[ui.mode]);
+  document.querySelectorAll('#keys .k').forEach((k) => {
+    const b = k.querySelector('.rk');
+    k.classList.toggle('act', b.dataset.m === ui.mode);
+    k.classList.toggle('down', (b.id === 'tik' && ui.tick) || (b.id === 'lock' && ui.locked));
+  });
+  const p = $('pwr'); p.classList.toggle('on', ui.power); p.setAttribute('aria-checked', String(ui.power)); $('pwrt').textContent = ui.power ? T('Açık', 'On') : T('Kapalı', 'Off');
+  for (const [k, e, side] of [['L', ui.left], ['R', ui.right]]) {
+    const abs = isAbs(e), side = sideOf(k), c = $('c' + k), t = $('c' + k + 't');
+    c.classList.toggle('on', !abs); c.classList.toggle('bad', abs);
+    t.textContent = e.state === 'unused' || !e.label ? (abs ? `${side} ${word(e.state)}` : side) : e.label;
+    c.title = `${earOf(k)}: ${e.label || T('cihaz yok', 'no device')}${abs ? `, ${word(e.state)}` : ''}`;
+  }
+  const ap = ui.profiles.find((q) => q.id === ui.profile);
+  $('pn').textContent = ap ? ap.name : T('Kurulum', 'Setup'); $('pbar').setAttribute('aria-label', T(`Profil: ${ap ? ap.name : 'yok'}. Kurulumu aç`, `Profile: ${ap ? ap.name : 'none'}. Open setup`));
+  renderPrefs();
+  knob.setAttribute('aria-label', both(m.label)); knob.setAttribute('aria-valuemin', m.min); knob.setAttribute('aria-valuemax', m.max); knob.setAttribute('aria-valuenow', m.get());
+  knob.setAttribute('aria-valuetext', ui.mode === 'mod' ? (ui.stereo ? 'Stereo' : 'Mono') : `${m.get()} ${both(m.unit)}`);
+}
+
+let last = null;
+const angAt = (e) => { const r = knob.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
+knob.addEventListener('pointerdown', (e) => { if (!ui.power || e.button !== 0) return; last = angAt(e); acc.v = MODES[ui.mode].get(); acc.mode = ui.mode; knob.setPointerCapture(e.pointerId); knob.classList.add('grab'); });
+knob.addEventListener('pointermove', (e) => {
+  if (last === null) return; const a = angAt(e); let da = a - last; if (da > 180) da -= 360; if (da < -180) da += 360; last = a;
+  turn(da / MODES[ui.mode].per, true);
+});
+for (const n of ['pointerup', 'pointercancel']) knob.addEventListener(n, () => { last = null; knob.classList.remove('grab'); });
+// Shift turns five steps at a time (the browser reports a shifted wheel as sideways scroll).
+knob.addEventListener('wheel', (e) => { e.preventDefault(); turn(((e.deltaY || e.deltaX) < 0 ? 1 : -1) * MODES[ui.mode].step * (e.shiftKey ? 5 : 1)); }, { passive: false });
+$('cls').addEventListener('click', () => send('win:close'));
+// Anywhere on the body that is not a control drags the window.
+app.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('button, .knob, .sv, .pv-body')) send('win:drag'); });
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+$('keys').addEventListener('click', (e) => { const b = e.target.closest('.rk'); if (!b) return; if (b.dataset.m) { closePrefs(); setMode(b.dataset.m); } else if (b.id === 'tik') toggleTick(); else { closePrefs(); toggleLock(); } });
+$('pwr').addEventListener('click', togglePower);
+// Arrow keys turn the dial, 1-4 pick the parameter, T ticks, L locks, Esc hides the window. While the setup screen is open the keys belong to it (setupKey).
+document.addEventListener('keydown', (e) => {
+  if (su.open) { setupKey(e); return; }
+  if (pf.open) { if (e.key === 'Escape' && !e.repeat) { closePrefs(); e.preventDefault(); } return; }   // the rest is plain Tab and Space
+  const k = e.key, mul = e.shiftKey ? 5 : 1; let used = true;
+  if (k === 'ArrowRight' || k === 'ArrowUp') turn(MODES[ui.mode].step * mul);
+  else if (k === 'ArrowLeft' || k === 'ArrowDown') turn(-MODES[ui.mode].step * mul);
+  else if (e.ctrlKey || e.altKey || e.metaKey) used = false;
+  else if (k.length === 1 && '1234'.includes(k)) setMode(['gec', 'sol', 'sag', 'mod'][+k - 1]);
+  else if (k === 't' || k === 'T') { if (!e.repeat) toggleTick(); }            // a held key must not flicker
+  else if (k === 'l' || k === 'L') { if (!e.repeat) toggleLock(); }
+  else if (k === 'Escape' && !e.repeat) send('win:close');       // a held Esc that just closed setup must not hide too
+  else used = false;
+  if (used) { e.preventDefault(); e.stopPropagation(); }
+});
+
+// ---------- profiles and setup ----------
+// A profile is { id, name, left, right } (left / right: full device name or null). Its delay, volumes and channel mode live in the host and
+// follow the profile. Setup edits a draft copy of the list: Kaydet sends the whole draft, Vazgeç drops it.
+// A device reaches an ear in three ways: its L / R button, dragging it onto that side of the head, or a click on its row for the ear in view.
+const su = { open: false, first: false, guide: false, draft: [], sel: 0, ear: 'L', editing: false, rows: [], hi: 0, reveal: false, msg: '', msgUntil: 0, introHold: false, savedAt: -1e9, fresh: {} };
+const ROW = 50, LIST_H = 194, NAME_MAX = 16, MAX_PROFILES = 8;
+let introTimer = 0, msgTimer = 0, firstTimer = 0;
+const cur = () => su.draft[su.sel];
+const complete = (p) => !!p && p.left != null && p.right != null;
+const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+// Name split: the text inside the outer parentheses names the device, the part before them says what it is.
+function parts(n) {
+  const a = n.indexOf('('), z = n.lastIndexOf(')');
+  if (a >= 0 && z > a && n.slice(a + 1, z).trim()) return { main: n.slice(a + 1, z).trim(), pre: n.slice(0, a).trim() };
+  return { main: n, pre: '' };
+}
+const devOf = (n) => (ui.devs && ui.devs.find((d) => d.name === n)) || null;
+const nameOf = (n) => { const d = devOf(n); return (d && d.label) || parts(n).main; };
+// Device names come in the language of Windows: I may be the capital of i or of ı.
+const lower = (n) => { const s = String(n ?? ''); return s.toLocaleLowerCase('tr') + '\n' + s.toLowerCase(); };
+const AID = /işitme|hearing|phonak|oticon|resound|signia|widex|starkey|unitron|bernafon|rexton/;
+const isBt = (n) => { const d = devOf(n); return d ? d.bt != null : !!ui.btKnown[n] || AID.test(lower(n)); };
+const isOff = (n) => { if (n == null || !ui.devs) return false; const d = devOf(n); return !d || d.bt === false; };   // not in the list, or its Bluetooth link is down
+const emptyEar = (p) => (p.left == null ? 'L' : p.right == null ? 'R' : null);
+const SIDE = { L: 'left', R: 'right' }, sideOf = (k) => (k === 'L' ? T('Sol', 'Left') : T('Sağ', 'Right')), earOf = (k) => (k === 'L' ? T('Sol kulak', 'Left ear') : T('Sağ kulak', 'Right ear'));
+
+// What a device is, from its name: decides the icon, the wording and the order of the list (things worn on the ear first).
+const KINDS = {
+  aid: { rank: 0, icon: '<path d="M10.2 4.6c-3.4.3-5.4 3-5.4 6.6 0 3.900 1.500 7.900 3.800 8.200 1.900.200 2.900-1.200 2.700-3.300-.300-2.800-.900-4.300-.200-6.900M10.200 4.600c4-.700 7.300 1.200 7.600 4.700.200 2.200-1 3.600-2.600 4.200"/><circle cx="14.600" cy="14.800" r="1.700" fill="currentColor" stroke="none"/>' },
+  phones: { rank: 1, icon: '<path d="M4.500 15v-3a7.500 7.500 0 0 1 15 0v3"/><rect x="3.800" y="13.500" width="4" height="6" rx="1.700"/><rect x="16.200" y="13.500" width="4" height="6" rx="1.700"/>' },
+  buds: { rank: 1, icon: '<circle cx="8" cy="7.800" r="2.800"/><path d="M9.300 10.400v8M16 10.400"/><circle cx="16" cy="7.800" r="2.800"/><path d="M14.700 10.400v8"/>' },
+  speaker: { rank: 2, icon: '<rect x="6.500" y="3.800" width="11" height="16.400" rx="2.400"/><circle cx="12" cy="14" r="3.200"/><circle cx="12" cy="7.300" r=".9" fill="currentColor"/>' },
+  screen: { rank: 3, icon: '<rect x="3.800" y="5" width="16.400" height="11" rx="1.800"/><path d="M9 19.500h6M12 16v3.500"/>' },
+};
+function kindOf(n) {
+  const s = lower(n), bt = isBt(n);
+  if (AID.test(s)) return 'aid';
+  if (/nvidia|hdmi|displayport|monitör|monitor|high definition audio/.test(s)) return 'screen';
+  if (/hoparlör|speaker/.test(s)) return 'speaker';
+  if (/pods|buds/.test(s)) return 'buds';
+  if (bt || /kulaklık|headphone|headset|earphone/.test(s)) return 'phones';
+  return 'speaker';
+}
+function describe(r) {
+  if (r.gone) return ['', T('Bağlı değil', 'Not connected')];
+  if (r.bt === false) return ['Bluetooth, ', T('bağlı değil', 'not connected')];
+  if (r.bt) return [r.le ? 'Bluetooth LE Audio' : 'Bluetooth', ''];
+  return [r.kind === 'screen' ? T('Ekran', 'Display') : r.kind === 'speaker' ? T('Hoparlör', 'Speaker') : T('Kablolu', 'Wired'), ''];
+}
+
+// ----- profile row -----
+function renderChips() {
+  const box = $('chips'); box.textContent = '';
+  su.draft.forEach((p, i) => {
+    const sel = i === su.sel, ed = sel && su.editing, c = mk(ed ? 'div' : 'button', 'chip' + (sel ? ' sel' : '') + (ed ? ' ed' : ''));
+    c.dataset.i = i;
+    if (ed) {
+      const inp = mk('input'); inp.type = 'text'; inp.maxLength = NAME_MAX; inp.value = p.name; inp.spellcheck = false; inp.autocomplete = 'off'; inp.setAttribute('aria-label', T('Profil adı', 'Profile name'));
+      const size = () => inp.style.setProperty('--n', Math.max(4, inp.value.length + 1));
+      size(); inp.addEventListener('input', size);
+      inp.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); endEdit(true, inp); } else if (e.key === 'Escape') { e.preventDefault(); endEdit(false, inp); }
+      });
+      inp.addEventListener('blur', () => endEdit(true, inp));
+      c.appendChild(inp);
+    } else { c.textContent = p.name; if (sel) c.title = T('Adını değiştirmek için tıkla', 'Click to rename'); }
+    box.appendChild(c);
+  });
+  const s = box.querySelector('.sel');
+  if (s) { const l = s.offsetLeft - 12, r = s.offsetLeft + s.offsetWidth + 12; if (l < box.scrollLeft) box.scrollLeft = l; else if (r > box.scrollLeft + box.clientWidth) box.scrollLeft = r - box.clientWidth; }
+  chipsOv();
+}
+const chipsOv = () => { const c = $('chips'); c.style.setProperty('--fl', c.scrollLeft > 1 ? '22px' : '0px'); c.style.setProperty('--fr', c.scrollLeft + c.clientWidth < c.scrollWidth - 2 ? '26px' : '0px'); };   // fade the edge that has more chips behind it
+function startEdit() {
+  if (su.editing) return;
+  su.editing = true; renderChips();
+  const inp = $('chips').querySelector('input'); if (inp) { inp.focus({ preventScroll: true }); inp.select(); }
+}
+function endEdit(commit, inp) {
+  if (!su.editing) return; su.editing = false;                                   // set first: removing the input fires blur again
+  const v = inp.value.trim(); if (commit && v) cur().name = v;
+  renderChips(); refresh();
+}
+function aim() {                                                                // which ear to look at after the profile changed
+  su.guide = !complete(cur()); su.ear = su.guide ? emptyEar(cur()) || 'L' : null;
+  su.introHold = false; su.msgUntil = 0; su.reveal = true; syncHi(); renderChips(); refresh();
+}
+function selectProfile(i) { if (i === su.sel || !su.draft[i]) return; su.sel = i; aim(); }
+function newProfile() {
+  if (su.first || su.draft.length >= MAX_PROFILES) return;
+  let n = su.draft.length + 1, name; do { name = T('Profil ', 'Profile ') + n++; } while (su.draft.some((p) => p.name === name));
+  su.draft.push({ id: null, name, left: null, right: null }); su.sel = su.draft.length - 1;
+  aim(); startEdit();
+}
+function delProfile() {
+  if (su.first || su.draft.length < 2) return;
+  su.draft.splice(su.sel, 1); su.sel = Math.min(su.sel, su.draft.length - 1); aim();
+}
+
+// ----- device list -----
+function buildRows() {
+  const rows = (ui.devs || []).map((d) => ({ name: d.name, bt: d.bt, le: d.le, gone: false })), p = cur();
+  for (const n of [p.left, p.right]) if (n != null && !rows.some((r) => r.name === n)) rows.push({ name: n, bt: null, le: false, gone: true });   // unplugged but still in the profile
+  for (const r of rows) r.kind = kindOf(r.name);
+  return rows.map((r, i) => [r, i]).sort(([a, i], [b, j]) => KINDS[a.kind].rank - KINDS[b.kind].rank || i - j).map(([r]) => r);
+}
+function renderList() {
+  const list = $('list'), top = list.scrollTop, p = cur(), now = performance.now();
+  su.rows = buildRows(); su.hi = clamp(su.hi, 0, Math.max(0, su.rows.length - 1));
+  list.textContent = '';
+  if (!su.rows.length) { list.appendChild(mk('div', 'empty', ui.devs ? T('Ses cihazı bulunamadı', 'No sound devices found') : T('Cihazlar aranıyor…', 'Looking for devices…'))); return; }
+  su.rows.forEach((r, i) => {
+    const inL = p.left === r.name, inR = p.right === r.name, isNew = now - (su.fresh[r.name] ?? -1e9) < 1800;
+    const row = mk('div', 'row' + (r.gone ? ' gone' : '') + (inL ? ' inL' : '') + (inR ? ' inR' : '') + (i === su.hi ? ' kb' : '') + (isNew ? ' new' : ''));
+    if (isNew) row.style.animationDelay = `${su.fresh[r.name] - now}ms`;
+    row.dataset.i = i; row.title = r.name; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(inL || inR));
+    const ic = mk('span', 'ic'), t = mk('div', 'rt'), sub = mk('div', 'rs'), [plain, bad] = describe(r), lr = mk('div', 'lr');
+    ic.innerHTML = svg(KINDS[r.kind].icon, 1.6, 20);
+    t.appendChild(mk('div', 'rn', nameOf(r.name)));
+    sub.textContent = plain; if (bad) sub.appendChild(mk('b', '', bad)); t.appendChild(sub);
+    for (const [k, on] of [['L', inL], ['R', inR]]) {
+      const b = mk('button', 'b' + k + (on ? ' on' : ''), k); b.dataset.ear = k; b.tabIndex = -1; b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('aria-label', `${nameOf(r.name)}: ${earOf(k)}${on ? T(', çıkar', ', remove') : ''}`); lr.appendChild(b);
+    }
+    row.append(ic, t, lr); list.appendChild(row);
+  });
+  list.scrollTop = top; listEnd();
+}
+const listEnd = () => { const l = $('list'); l.classList.toggle('end', l.scrollTop + l.clientHeight >= l.scrollHeight - 2); };
+function revealHi() {
+  const list = $('list'), y = su.hi * ROW;
+  if (y < list.scrollTop) list.scrollTop = y; else if (y + ROW > list.scrollTop + LIST_H) list.scrollTop = y + ROW - LIST_H;
+}
+function syncHi() {                                                             // the highlight follows the device of the ear in view
+  const n = su.ear ? cur()[SIDE[su.ear]] : null, i = n == null ? -1 : buildRows().findIndex((r) => r.name === n);
+  if (i >= 0) su.hi = i;
+  su.reveal = true;
+}
+function moveHi(d) {
+  if (!su.rows.length) return;
+  $('list').classList.add('kbd');
+  su.hi = clamp(su.hi + d, 0, su.rows.length - 1);
+  document.querySelectorAll('#list .row').forEach((r, i) => r.classList.toggle('kb', i === su.hi));
+  revealHi();
+}
+// Puts a device in an ear. If the other ear had it, the two ears swap.
+function assign(ear, name) {
+  const p = cur(), mine = SIDE[ear], o = ear === 'L' ? 'R' : 'L', oth = SIDE[o];
+  if (p[mine] !== name) { if (p[oth] === name) p[oth] = p[mine]; p[mine] = name; }
+  head.ping[ear] = performance.now();
+  su.introHold = false; su.msgUntil = 0;
+  su.ear = ear;
+  clearTimeout(introTimer);
+  if (su.guide) introTimer = setTimeout(() => { if (su.open && su.ear === ear) { su.ear = p[oth] == null ? o : null; refresh(); } }, 750);   // show it on the ear first, then go on
+  refresh();
+}
+function take(ear) { cur()[SIDE[ear]] = null; su.ear = ear; su.guide = true; su.msgUntil = 0; refresh(); }
+function pickRow(i) { const r = su.rows[i]; if (r) { su.hi = i; assign(su.ear || emptyEar(cur()) || 'L', r.name); } }
+function setEar(ear) {
+  clearTimeout(introTimer);
+  if (su.ear === ear) return;
+  su.ear = ear; su.introHold = false; su.msgUntil = 0; syncHi(); refresh();
+}
+
+// ----- labels, header, keys -----
+function renderTags() {
+  for (const e of ['L', 'R']) {
+    const n = cur()[SIDE[e]], tn = $('tn' + e), tag = $('tag' + e);
+    tn.className = 'tn' + (n == null ? ' none' : ''); tn.textContent = n == null ? T('Cihaz yok', 'No device') : nameOf(n);
+    $('ts' + e).textContent = isOff(n) ? T('Bağlı değil', 'Not connected') : '';
+    tag.classList.toggle('act', su.ear === e); tag.classList.toggle('lit', su.ear == null);
+    leadY[e] = tag.offsetTop + tag.offsetHeight;
+    tag.setAttribute('aria-label', `${earOf(e)}: ${n == null ? T('cihaz yok', 'no device') : nameOf(n)}`);
+  }
+}
+function say(t) {
+  su.msg = t; su.msgUntil = performance.now() + 2200; renderHeader();
+  clearTimeout(msgTimer); msgTimer = setTimeout(renderHeader, 2250);
+}
+function renderHeader() {
+  const hd = $('hdr'), p = cur(), warn = performance.now() < su.msgUntil;
+  hd.classList.toggle('warn', warn);
+  hd.textContent = warn ? su.msg
+    : su.guide && !complete(p) ? (su.ear === 'R' ? T('Sağ kulağında ne var?', 'What is in your right ear?') : T('Sol kulağında ne var?', 'What is in your left ear?'))
+    : su.guide ? T('İki kulak da hazır, kaydedebilirsin', 'Both ears are set, ready to save')
+    : T('Cihazı kulağa sürükle ya da L, R seç', 'Drag a device to an ear, or press L or R');
+}
+function renderKeys() {
+  const ok = complete(cur());
+  const set = (s, o) => { const b = $('sk-' + s), k = b.closest('.k'); b.disabled = !!o.dis; k.classList.toggle('dis', !!o.dis); k.classList.toggle('act', !!o.act); k.classList.toggle('pulse', !!o.pulse); };
+  set('sol', { act: su.ear === 'L' }); set('sag', { act: su.ear === 'R' });
+  set('yeni', { dis: su.first || su.draft.length >= MAX_PROFILES }); set('sil', { dis: su.first || su.draft.length < 2 }); set('vazgec', { dis: su.first });
+  set('kaydet', { act: ok, pulse: ok && su.guide });                            // the pip lights when saving is possible, and pulses when it is the next thing to do
+}
+function refresh() {
+  if (!su.open) return;
+  wake();
+  renderTags(); renderHeader(); if (!drag.on) renderList(); renderKeys();
+  if (su.reveal) { revealHi(); su.reveal = false; }
+}
+function shake(el) { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
+function saveSetup() {
+  if (su.editing) { const inp = $('chips').querySelector('input'); if (inp) endEdit(true, inp); }
+  const blank = su.draft.findIndex((q) => q.left == null && q.right == null);
+  if (complete(cur()) && blank >= 0) selectProfile(blank);                      // another profile was never filled in: go there and say so
+  const p = cur();
+  if (!complete(p)) {
+    shake($('sk-kaydet')); const e = emptyEar(p), both = p.left == null && p.right == null;
+    su.guide = true; setEar(e); say(both ? T('Önce iki kulağa birer cihaz seç', 'Choose a device for each ear first') : T(`${earOf(e)} boş, bir cihaz seç`, `${earOf(e)} is empty, choose a device`));
+    return;
+  }
+  send('profile:save:' + JSON.stringify({ profiles: su.draft.map(({ id, name, left, right }) => ({ id, name, left, right })), active: su.sel }));
+  su.savedAt = performance.now();
+  closeSetup();
+}
+function cancelSetup() { if (su.first || !su.open) return; closeSetup(); }
+
+// ----- open / close -----
+function openSetup(o = {}) {
+  if (su.open) return;
+  closePrefs(); su.open = true; su.first = !!o.first; su.editing = false; su.msgUntil = 0; su.fresh = {};
+  su.draft = ui.profiles.map((p) => ({ ...p }));
+  if (!su.draft.length) su.draft.push({ id: null, name: T('Profil 1', 'Profile 1'), left: null, right: null });
+  su.sel = Math.max(0, su.draft.findIndex((p) => p.id != null && p.id === ui.profile));
+  su.guide = !complete(cur()); su.ear = su.guide ? emptyEar(cur()) : null;
+  su.hi = 0; syncHi();
+  su.introHold = su.first;
+  send('busy:1'); send('devices');
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();      // the profile bar that was clicked is about to disappear
+  if (o.instant) { app.classList.add('notrans'); head.t = 1; }
+  app.classList.add('big', 'setup');
+  if (o.instant) requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove('notrans')));
+  if (su.introHold) { head.yaw = Math.PI; head.vy = 0; clearTimeout(introTimer); introTimer = setTimeout(() => { su.introHold = false; wake(); }, 1100); }   // first launch: the head faces us, then turns to the first ear
+  renderChips(); refresh();
+}
+function closeSetup() {
+  if (!su.open) return;
+  endDrag(); su.open = false; su.editing = false; su.introHold = false; clearTimeout(introTimer);
+  send('devices:off'); send('busy:0');
+  const a = document.activeElement; if (a && a.closest && a.closest('.sv, #skeys')) a.blur();
+  app.classList.remove('big', 'setup');
+  sync();
+}
+
+// ----- dragging a device onto an ear -----
+const drag = { row: null, on: false, x: 0, y: 0, name: '', ghost: null, over: null, id: 0 };
+const overEar = (x, y) => { const r = $('hd').getBoundingClientRect(); return y < r.top - 48 || y > r.bottom || x < r.left || x > r.right ? null : x < r.left + r.width / 2 ? 'L' : 'R'; };
+function setOver(e) { if (drag.over === e) return; drag.over = e; wake(); for (const k of ['L', 'R']) { $('hf' + k).classList.toggle('over', e === k); $('tag' + k).classList.toggle('over', e === k); } }
+function endDrag() {
+  if (drag.ghost) drag.ghost.remove();
+  const was = drag.on; drag.row = null; drag.on = false; drag.ghost = null; setOver(null);
+  if (was && su.open) refresh();
+}
+$('list').addEventListener('pointerdown', (e) => {
+  const r = e.target.closest('.row'); if (!r || e.button !== 0 || e.target.closest('.lr') || !su.rows[+r.dataset.i]) return;
+  drag.row = r; drag.x = e.clientX; drag.y = e.clientY; drag.name = su.rows[+r.dataset.i].name; drag.id = e.pointerId;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!drag.row || e.pointerId !== drag.id) return;
+  if (!drag.on) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    drag.on = true; drag.row.classList.add('src');
+    drag.ghost = mk('div', 'ghost'); drag.ghost.append(drag.row.querySelector('.ic').cloneNode(true), mk('span', '', nameOf(drag.name))); document.body.appendChild(drag.ghost);
+  }
+  drag.ghost.style.transform = `translate(${clamp(e.clientX - 26, 2, innerWidth - drag.ghost.offsetWidth - 2)}px, ${e.clientY - 34}px)`;
+  setOver(overEar(e.clientX, e.clientY));
+});
+window.addEventListener('pointerup', (e) => {
+  if (!drag.row || e.pointerId !== drag.id) return;
+  const { on, over, name } = drag;
+  endDrag();
+  if (on) { if (over) assign(over, name); } else pickRow(su.rows.findIndex((r) => r.name === name));   // the list may have changed under the press
+});
+window.addEventListener('pointercancel', endDrag);
+
+// ----- events -----
+$('pbar').addEventListener('click', () => openSetup());
+$('chips').addEventListener('click', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  const c = e.target.closest('.chip'); if (!c) return;
+  const i = +c.dataset.i; if (i === su.sel) { startEdit(); return; }
+  const inp = $('chips').querySelector('input'); if (su.editing && inp) endEdit(true, inp);
+  selectProfile(i);
+});
+// While a name is being typed, pressing on a chip must not blur the input first: that redraws the row and the click is lost.
+$('chips').addEventListener('mousedown', (e) => { if (su.editing && e.target.tagName !== 'INPUT' && e.target.closest('.chip')) e.preventDefault(); });
+$('chips').addEventListener('scroll', chipsOv);
+$('chips').addEventListener('wheel', (e) => { const c = $('chips'); if (c.scrollWidth > c.clientWidth) { c.scrollLeft += (e.deltaY || e.deltaX); e.preventDefault(); } }, { passive: false });
+$('list').addEventListener('click', (e) => {
+  const b = e.target.closest('.lr button'); if (!b) return;
+  const i = +b.closest('.row').dataset.i, k = b.dataset.ear; su.hi = i;
+  if (b.classList.contains('on')) take(k); else assign(k, su.rows[i].name);
+});
+$('list').addEventListener('scroll', listEnd);
+$('list').addEventListener('pointermove', () => $('list').classList.remove('kbd'));
+$('tagL').addEventListener('click', () => setEar(su.ear === 'L' && complete(cur()) ? null : 'L'));
+$('tagR').addEventListener('click', () => setEar(su.ear === 'R' && complete(cur()) ? null : 'R'));
+$('skeys').addEventListener('click', (e) => {
+  const b = e.target.closest('.rk'); if (!b || b.disabled) return;
+  ({ sol: () => setEar('L'), sag: () => setEar('R'), yeni: newProfile, sil: delProfile, vazgec: cancelSetup, kaydet: saveSetup })[b.dataset.s]();
+});
+// Tab or Left / Right switch the ear, Up / Down move in the list, L / R put the marked device in that ear, Enter in the ear in view, Esc = Vazgeç.
+// (While a name is being typed the input handles its own keys.)
+function setupKey(e) {
+  if (e.target && e.target.tagName === 'INPUT') return;
+  const k = e.key, low = k.toLowerCase(); let used = true;
+  if (e.repeat && (k === 'Enter' || k === 'Escape' || k === 'Tab')) { e.preventDefault(); return; }
+  if (e.ctrlKey && low === 's') saveSetup();
+  else if (k === 'Tab') setEar(su.ear === 'L' ? 'R' : 'L');
+  else if (k === 'ArrowLeft') setEar('L');
+  else if (k === 'ArrowRight') setEar('R');
+  else if (k === 'ArrowDown') moveHi(1);
+  else if (k === 'ArrowUp') moveHi(-1);
+  else if (low === 'l' || low === 'r') { if (su.rows[su.hi]) assign(low.toUpperCase(), su.rows[su.hi].name); }
+  else if (k === 'Enter') pickRow(su.hi);
+  else if (k === 'Escape') { if (drag.on) endDrag(); else cancelSetup(); }
+  else used = false;
+  if (used) { e.preventDefault(); e.stopPropagation(); }
+}
+
+// ---------- settings ----------
+// What concerns the whole program and is set once: a screen of its own behind the gear, next to the power switch. Every change applies at once.
+// The keys stay in reach: a parameter key leads straight back to that parameter, and the test tick helps while choosing the source.
+const pf = { open: false, src: false, key: '', at: 0 };
+const SW = [['autostart', 'swAuto'], ['live', 'swLive'], ['notes', 'swNotes'], ['output', 'swOut'], ['lowlat', 'swLow'], ['bridge', 'swBridge']];
+function renderPrefs() {
+  const p = ui.prefs, lost = ui.sink.state === 'missing' || ui.sink.state === 'error';
+  $('gear').classList.toggle('alert', !pf.open && ui.power && (lost || ui.err != null));
+  if (!pf.open) return;
+  for (const [f, id] of SW) { const b = $(id); b.hidden = p[f] == null; b.classList.toggle('on', !!p[f]); b.setAttribute('aria-checked', String(!!p[f])); }
+  for (const s of document.querySelectorAll('#seg button')) { const on = s.dataset.l === (p.language || 'auto'); s.classList.toggle('on', on); s.setAttribute('aria-checked', String(on)); }
+  const o = $('outNote'); o.textContent = ui.err != null ? T('Ayarlanamadı, çıkışı Windows’tan seç', 'Not set, choose the output in Windows') : T('Açıkken sesi üstlenir, kapatınca geri verir', 'Takes over while on, gives it back after'); o.classList.toggle('warn', ui.err != null);
+  const n = $('srcNow'); n.textContent = lost ? T(`${p.source || 'Kaynak'} bulunamadı`, `${p.source || 'Source'} not found`) : p.source || T('Seçilmedi', 'Not set'); n.classList.toggle('warn', lost);
+  $('srcRow').setAttribute('aria-expanded', String(pf.src)); $('srcBox').classList.toggle('open', pf.src);
+  $('ver').textContent = p.version ? `DuoEar ${p.version}` : 'DuoEar';
+  const list = p.sources || [], key = JSON.stringify(list); if (key === pf.key) return; pf.key = key;
+  const box = $('srcList'); box.textContent = '';
+  for (const d of list) {
+    const b = mk('button', 'opt' + (d.on ? ' on' : '')); b.append(mk('i'), mk('span', '', d.label || d.name)); b.title = d.name; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(!!d.on));
+    b.addEventListener('click', () => { if (ui.prefs.sources.some((x) => x.on && x.name === d.name)) return; send('source:' + d.name); for (const x of ui.prefs.sources) x.on = x.name === d.name; ui.prefs.source = d.label || d.name; touch('prefs'); pf.key = ''; renderPrefs(); });
+    box.appendChild(b);
+  }
+  if (!list.length) box.appendChild(mk('div', 'none', T('Başka çıkış yok', 'No other output')));
+}
+function openPrefs() {
+  if (pf.open || su.open) return;
+  pf.open = true; pf.src = false; pf.key = ''; $('pvb').scrollTop = 0; $('gear').classList.add('on'); $('gear').setAttribute('aria-expanded', 'true');
+  send('devices'); app.classList.add('big', 'prefs'); pf.at = performance.now(); renderPrefs(); wake();
+}
+function closePrefs() {
+  if (!pf.open) return;
+  pf.open = false; $('gear').classList.remove('on'); $('gear').setAttribute('aria-expanded', 'false');
+  const a = document.activeElement; if (a && a.closest && a.closest('.pv')) a.blur();
+  send('devices:off'); app.classList.remove('big', 'prefs'); sync();
+}
+$('gear').addEventListener('click', () => (pf.open ? closePrefs() : openPrefs()));
+$('pback').addEventListener('click', closePrefs);
+for (const [f, id] of SW) $(id).addEventListener('click', () => { const v = !ui.prefs[f]; ui.prefs[f] = v; send(`set:${f}:${+v}`); touch('prefs'); renderPrefs(); });
+$('seg').addEventListener('click', (e) => { const s = e.target.closest('button'); if (!s) return; ui.prefs.language = s.dataset.l; send('set:language:' + s.dataset.l); touch('prefs'); renderPrefs(); });
+$('srcRow').addEventListener('click', () => { pf.src = !pf.src; renderPrefs(); if (pf.src) setTimeout(showSources, 260); });
+// Scrolls the settings only. scrollIntoView would also shift the display around them (overflow: hidden) while it grows or shrinks.
+function showSources() {
+  if (!pf.open || !pf.src) return;
+  const body = $('pvb'), b = body.getBoundingClientRect(), s = $('srcBox').getBoundingClientRect(), by = Math.min(s.bottom - b.bottom, s.top - b.top);
+  if (by > 0) body.scrollBy({ top: by, behavior: 'smooth' });
+}
+
+// ---------- the head: one model for both screens ----------
+// On the main screen it sits at the right of the display, seen from behind, so left really is on the left. In setup it grows and turns to the ear in view.
+const MAIN = { x: 241, y: 84, h: 156 }, BIG = { x: 166, y: 48 + 116, h: 222 }, TURN = 0.98;
+const head = { gl: null, t: 0, yaw: 0, vy: 0, pitch: 0.06, vp: 0, free: 0, grab: false, px: 0, py: 0, key: '', shown: [0, 0, 0], ping: { L: -1e9, R: -1e9 }, on: { L: 1, R: 1 }, dim: 0, at: 0, drawn: 0, tried: false };
+// Without WebGL a plain view from above takes its place.
+function flat(canvas) {
+  const g = canvas.getContext('2d'); if (!g) return null;
+  const me = { view: {}, look: { env: new Float32Array(32), colLine: '#f2f2f6', colL: COL.sol, colR: COL.sag },
+    ear: (k) => ({ x: me.view.x + (k === 'L' ? -1 : 1) * me.view.h * 0.3, y: me.view.y, front: 1 }),
+    draw() {
+      canvas.width = 664; canvas.height = 1012; g.setTransform(2, 0, 0, 2, 0, 0); const { x, y, h } = me.view, L = me.look, r = h * 0.26; if (!h) return;
+      g.globalAlpha = L.dim; g.lineWidth = 1.5; g.lineCap = 'round'; g.strokeStyle = L.colLine;
+      g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke(); g.beginPath(); g.moveTo(x - r * 0.22, y - r * 0.97); g.quadraticCurveTo(x, y - r * 1.4, x + r * 0.22, y - r * 0.97); g.stroke();
+      for (const [s, col, dev, ok, gain] of [[-1, L.colL, L.left, L.okL, L.gainL], [1, L.colR, L.right, L.okR, L.gainR]]) {
+        g.strokeStyle = g.fillStyle = ok < 0.5 ? AMBER : col; g.beginPath(); g.arc(x + s * r, y, r * 0.24, 0, TAU); g.stroke(); if (dev) { g.beginPath(); g.arc(x + s * r * 1.1, y, r * 0.12, 0, TAU); g.fill(); }
+        for (let i = 0; i < 3; i++) { g.globalAlpha = L.dim * clamp(gain * L.env[i * 5], 0.1, 1); g.beginPath(); g.arc(x + s * r, y, r * (0.5 + i * 0.25), s < 0 ? Math.PI - 0.6 : -0.6, s < 0 ? Math.PI + 0.6 : 0.6); g.stroke(); } g.globalAlpha = L.dim;
+      }
+    } };
+  return me;
+}
+const TINY = { x: 42, y: 40, h: 78 };                                              // on the card by the tray
+const T0 = performance.now(), leadY = { L: 60, R: 60 };
+function makeHead() {
+  head.tried = true; let c = $('head');
+  try { head.gl = Head3D.create(c); } catch (e) { head.gl = null; const n = c.cloneNode(); c.replaceWith(n); c = n; }
+  if (head.gl) c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); head.gl = null; const n = c.cloneNode(); c.replaceWith(n); setTimeout(() => { head.tried = false; wake(); }, 800); });
+  else head.gl = flat(c);
+  head.key = '';
+}
+const kindIn = (n, bt) => (n == null ? null : bt ? 'aid' : 'bud');              // Bluetooth devices are shown as hearing aids, everything else as a wired bud
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const pingAt = (now, t) => { const p = (now - t) / 1000; return p < 0 || p > 1.1 ? 0 : 0.03 + p * 1.75; };
+// Returns true while it needs further frames.
+function drawHead(now) {
+  if (!head.tried) { if (now - T0 > 60 && Head3D.step()) makeHead(); if (!head.tried) return true; }   // the page is on screen before the model is built, one part per frame
+  const h = head.gl; if (!h) return false;
+  const dt = Math.min(0.05, Math.max(0.001, (now - head.at) / 1000)); head.at = now;
+  head.t = clamp(head.t + (su.open ? 1 : -1) * dt / 0.5, 0, 1); const t = ease(head.t);
+  const v = h.view, L = h.look, tiny = card.on; v.x = mix(MAIN.x, BIG.x + Math.sin(head.yaw) * 13, t); v.y = mix(MAIN.y, BIG.y, t); v.h = mix(MAIN.h, BIG.h, t); if (tiny) Object.assign(v, TINY);
+  // pose: a spring towards the ear in view; a drag turns it freely and it comes back a little later
+  const see = tiny ? card.ear : su.open ? drag.over || su.ear : ui.mode === 'sol' ? 'L' : ui.mode === 'sag' ? 'R' : null, amt = su.open || tiny ? TURN : 0.62;
+  let goal = su.open && su.introHold ? Math.PI : see === 'L' ? amt : see === 'R' ? -amt : 0, gp = 0.06;
+  if (!ui.power && !su.open) goal = 0;
+  if (su.open && !see && !su.introHold) goal += Math.sin(now / 2600) * 0.1;
+  const age = (now - ui.bootAt) / 1000; if (ui.power && age < 0.15 && !su.open && !tiny) { head.yaw = -1.7; head.vy = 0; }   // start-up: it turns its back to us
+  if (!head.grab) {
+    if (now < head.free) { head.yaw += head.vy * dt; head.vy *= Math.exp(-dt * 2.6); }
+    else {
+      let d = goal - head.yaw; d -= Math.round(d / TAU) * TAU; const k = su.introHold ? 0 : 46;
+      head.vy += (d * k - head.vy * 11.5) * dt; head.yaw += head.vy * dt; head.vp += ((gp - head.pitch) * 46 - head.vp * 12) * dt; head.pitch += head.vp * dt;
+    }
+  }
+  v.yaw = head.yaw; v.pitch = head.pitch;
+  // what it wears
+  let l, r, okL, okR;
+  if (su.open) { const p = cur(); l = kindIn(p.left, isBt(p.left)); r = kindIn(p.right, isBt(p.right)); okL = !isOff(p.left); okR = !isOff(p.right); }
+  else {
+    const p = ui.profiles.find((q) => q.id === ui.profile) || {}, bt = (e, n) => isBt(e.name || n || e.label);
+    l = ui.left.state === 'unused' ? null : kindIn('x', bt(ui.left, p.left)); r = ui.right.state === 'unused' ? null : kindIn('x', bt(ui.right, p.right)); okL = !isAbs(ui.left); okR = !isAbs(ui.right);
+  }
+  L.left = l; L.right = r; const blink = 0.35 + 0.35 * Math.sin(now / 260); L.okL = okL || !l ? 1 : su.open ? 0 : blink; L.okR = okR || !r ? 1 : su.open ? 0 : blink;
+  for (const k of ['L', 'R']) head.on[k] += (((see && see !== k) ? 0.35 : 1) - head.on[k]) * Math.min(1, dt * 10);
+  L.onL = head.on.L; L.onR = head.on.R;
+  const boot = tiny ? (card.dim ? 0.3 : 1) : pf.open ? 0 : ui.power ? clamp((age - 0.1) / 0.5, 0, 1) : 0.2, dimTo = mix(boot, 1, t); head.dim += (dimTo - head.dim) * Math.min(1, dt * 12); L.dim = head.dim;
+  L.line = tiny ? 0.8 : mix(0.95, 1.1, t); L.grid = tiny ? 0 : mix(0.026, 0.055, t);
+  // sound runs over the surface; still while the test tick is on, because then the user listens
+  const mono = ui.mode === 'mod' && !ui.stereo && !su.open, quiet = !ui.power || (ui.tick && ui.mode === 'gec') || su.open;
+  L.colL = mono ? COL.mod : COL.sol; L.colR = mono ? COL.mod : COL.sag;
+  L.gainL = quiet || !okL || ui.mode === 'sag' ? 0 : Math.min(1.4, ui.vl / 100); L.gainR = quiet || !okR || ui.mode === 'sol' ? 0 : Math.min(1.4, ui.vr / 100);
+  let sound = 0; if (L.gainL || L.gainR) for (let i = 0; i < 32; i++) { L.env[i] = env(i * 13); sound = Math.max(sound, L.env[i]); } else L.env.fill(0);
+  L.pingL = pingAt(now, head.ping.L); L.pingR = pingAt(now, head.ping.R);
+  if (now - head.drawn < 13 && !head.grab) return true;                         // 60 pictures a second are enough, whatever the screen does
+  const dark = L.dim <= 0.003, live = !dark && (sound > 0.004 || L.pingL > 0 || L.pingR > 0);
+  const key = dark ? 'dark' : [tiny, v.x, v.y, v.h, v.yaw * 60, v.pitch * 60, L.okL * 9, L.okR * 9, L.onL * 30, L.onR * 30, L.dim * 60].map((n) => (+n).toFixed(1)).join() + l + r + mono + devicePixelRatio;
+  const paint = () => { h.draw(); head.drawn = now; head.key = key; head.shown = [v.yaw, v.pitch, L.dim]; };
+  if (key !== head.key || live || (head.wet && !dark)) { paint(); head.wet = live; }   // nothing moved: keep the picture
+  if (su.open || head.t > 0) leads(h, t);
+  if (su.introHold !== head.hold) { head.hold = su.introHold; $('sv').classList.toggle('hold', su.introHold); }
+  // Does anything here still move?
+  let turning = false;
+  if (!head.grab && now >= head.free) {
+    if (su.introHold) turning = Math.abs(head.vy) > 0.0002 || Math.abs(head.vp) > 0.0002 || Math.abs(gp - head.pitch) > 0.00002;
+    else { let d = goal - head.yaw; d -= Math.round(d / TAU) * TAU; turning = Math.abs(d) > 0.00002 || Math.abs(head.vy) > 0.0002 || Math.abs(gp - head.pitch) > 0.00002 || Math.abs(head.vp) > 0.0002; }
+  }
+  const more = turning || head.grab || now < head.free || head.t !== (su.open ? 1 : 0)
+    || (su.open && !see && !su.introHold)                                        // it sways while no ear is in view
+    || (ui.power && !su.open && !tiny && age < 0.65)                             // start-up
+    || Math.abs(dimTo - head.dim) > 0.0001 || (!dark && (Math.abs((see && see !== 'L' ? 0.35 : 1) - head.on.L) > 0.0002 || Math.abs((see && see !== 'R' ? 0.35 : 1) - head.on.R) > 0.0002))
+    || (!dark && !su.open && ((l && !okL) || (r && !okR)))                       // a device that is gone blinks
+    || head.wet || now < head.ping.L + 1100 || now < head.ping.R + 1100;
+  // The key is rounded: before resting, make the picture that stays the exact final one.
+  if (!more && !dark && [v.yaw, v.pitch, L.dim].some((n, i) => Math.abs(n - head.shown[i]) > 1e-4)) paint();
+  return more;
+}
+// A thin line from under each label down and across to its ear.
+function leads(h, t) {
+  for (const k of ['L', 'R']) {
+    const e = h.ear(k), p = $('ln' + k), s = k === 'L' ? 1 : -1, x0 = k === 'L' ? 27 : 305, y0 = leadY[k], x1 = e.x - s * 17, y1 = Math.max(e.y - 48 + 4, y0 + 8), r = Math.min(8, y1 - y0, Math.max(0, (x1 - x0) * s));
+    const d = `M${x0} ${y0}V${(y1 - r).toFixed(1)}q0 ${r} ${s * r} ${r}H${x1.toFixed(1)}`;
+    const o = String(su.introHold || !su.open ? 0 : clamp(e.front * t, 0, 1) * (su.ear && su.ear !== k ? 0.25 : 0.9) * ((x1 - x0) * s > 14 ? 1 : 0));
+    if (p.d0 !== d) p.setAttribute('d', (p.d0 = d));
+    if (p.o0 !== o) p.style.opacity = p.o0 = o;
+  }
+}
+$('hd').addEventListener('pointerdown', (e) => { if (e.button !== 0 || e.target.closest('.tag')) return; wake(); head.grab = true; head.moved = 0; head.px = e.clientX; head.py = e.clientY; head.vy = 0; $('hd').setPointerCapture(e.pointerId); $('hd').classList.add('grab'); });
+$('hd').addEventListener('pointermove', (e) => {
+  if (!head.grab) return; wake(); const dx = e.clientX - head.px, dy = e.clientY - head.py, now = performance.now(), s = Math.max(8, now - (head.mt || now)); head.px = e.clientX; head.py = e.clientY; head.mt = now; head.moved += Math.abs(dx) + Math.abs(dy);
+  head.yaw += dx * 0.0125; head.pitch = clamp(head.pitch + dy * 0.008, -0.55, 0.75); head.vy = mix(head.vy, dx * 0.0125 / (s / 1000), 0.4);
+});
+for (const n of ['pointerup', 'pointercancel']) $('hd').addEventListener(n, (e) => {
+  if (!head.grab) return; head.grab = false; $('hd').classList.remove('grab');
+  if (head.moved < 5 && n === 'pointerup') {                                     // a click: the ear under the pointer, else that side
+    const r = $('hd').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top + 48, near = head.gl && ['L', 'R'].map((k) => { const q = head.gl.ear(k); return [k, Math.hypot(q.x - x, q.y - y) + (1 - q.front) * 90]; }).sort((a, b) => a[1] - b[1])[0];
+    setEar(near && near[1] < 60 ? near[0] : x < r.width / 2 ? 'L' : 'R');
+  } else { head.free = performance.now() + 2600; if (performance.now() - head.mt > 80) head.vy = 0; head.vy = clamp(head.vy, -9, 9); }
+});
+
+// ---------- LED ring: a delay line. Sound enters at the top and travels the arc. ----------
+const rg = $('ring').getContext('2d'); rg.scale(2, 2);
+const RC = 176, RL = 111, N = 96, LED = [];
+for (let i = 0; i < N; i++) { const deg = i * 360 / N - 180, a = (deg - 90) * Math.PI / 180; LED.push({ deg, x: RC + Math.cos(a) * RL, y: RC + Math.sin(a) * RL }); }
+const FONT = "Bahnschrift,'DIN Alternate','Avenir Next','Segoe UI',system-ui,sans-serif";
+function printScale(rg, m) {
+  rg.clearRect(0, 0, 352, 352); rg.lineWidth = 1.2; rg.lineCap = 'butt'; rg.font = `500 13px ${FONT}`; rg.textAlign = 'center'; rg.textBaseline = 'middle';
+  const pt = (deg, r) => { const a = (deg - 90) * Math.PI / 180; return [RC + Math.cos(a) * r, RC + Math.sin(a) * r]; };
+  const tick = (deg, major) => { rg.strokeStyle = major ? '#73737d' : '#3e3e45'; rg.beginPath(); rg.moveTo(...pt(deg, 127)); rg.lineTo(...pt(deg, major ? 132 : 130)); rg.stroke(); };
+  const lab = (deg, s, on) => { rg.fillStyle = on ? '#f1f1f4' : '#8b8b94'; rg.fillText(s, ...pt(deg, 142 + 8 * Math.abs(Math.sin(deg * Math.PI / 180)))); };
+  // The delay is symmetric: the scale runs clockwise for a delay >= 0 (right ear waits) and counter-clockwise for a delay < 0 (left ear waits).
+  if (m === 'gec') { const sg = ui.d < 0 ? -1 : 1; for (let ms = 0; ms <= 500; ms += 25) tick(sg * ms * 0.6, ms % 100 === 0); for (let ms = 0; ms <= 500; ms += 100) lab(sg * ms * 0.6, ms && sg < 0 ? '-' + ms : String(ms)); }
+  else if (m === 'mod') { lab(-42, 'Mono', !ui.stereo); lab(42, 'Stereo', ui.stereo); }
+  else { for (let v = 0; v <= 200; v += 10) tick(-135 + v * 1.35, v % 50 === 0); for (let v = 0; v <= 200; v += 50) lab(-135 + v * 1.35, String(v)); }
+}
+const cols = new Array(N), als = new Float32Array(N), BOOT = 0.75, LAP = ['gec', 'sol', 'sag', 'mod'];
+let ringKey = '', scaleKey = '', markLv = '';
+// What would be costly to draw every time is drawn once into a bitmap: the glow of a lit LED for each colour and strength, the light it
+// spills onto the groove for each colour, and the printed scale.
+const glows = {}, spills = {}, scaleCv = document.createElement('canvas'), mark = rot.querySelector('.mark');
+scaleCv.width = scaleCv.height = 704;
+const sg = scaleCv.getContext('2d'); sg.scale(2, 2);
+// The canvas shadow of a lit LED without the LED itself, at full strength. Shadow sizes are in bitmap px (two per unit).
+function glow(c, step) {
+  const id = c + ':' + step; if (glows[id]) return glows[id];
+  const blur = 3 + 11 * step / 64, half = Math.ceil(5.2 + blur * 1.5) + 2, cv = new OffscreenCanvas(half * 2, half * 2), g = cv.getContext('2d');
+  g.fillStyle = g.shadowColor = `rgb(${c})`; g.shadowBlur = blur; g.shadowOffsetX = 4096;
+  g.beginPath(); g.arc(half - 4096, half, 5.2, 0, TAU); g.fill();
+  return (glows[id] = cv.transferToImageBitmap());
+}
+function spill(c) {
+  if (spills[c]) return spills[c];
+  const cv = new OffscreenCanvas(60, 60), g = cv.getContext('2d'), r = g.createRadialGradient(30, 30, 0, 30, 30, 30);
+  r.addColorStop(0, `rgba(${c},1)`); r.addColorStop(1, `rgba(${c},0)`); g.fillStyle = r; g.fillRect(0, 0, 60, 60);
+  return (spills[c] = cv.transferToImageBitmap());
+}
+// Returns true while it needs further frames.
+function drawRing(now) {
+  const m = ui.mode, fade = clamp((now - ui.modeAt) / 260, 0, 1), d = ui.d, ad = Math.abs(d), s = d < 0 ? -1 : 1;
+  const lv = Math.min(1, ui.vl / 120), rv = Math.min(1, ui.vr / 120), lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs;   // with either ear gone, the other plays undelayed
+  // Motion shows the sound, never the delay: both ears use the level of this instant. While the test tick is on, the delay screen is for listening and does not move.
+  const quiet = ui.tick && m === 'gec', e0 = quiet ? 0 : env(0), eL = lAbs ? 0 : e0, eR = rAbs ? 0 : e0;
+  const sweep = (now - ui.sweep) / 700, blink = 0.5 + 0.5 * Math.sin(now / 260), bs = (now - ui.bootAt) / 1000, bf = clamp((bs - BOOT) / 0.25, 0, 1);
+  const lvNow = !ui.power ? 0 : m === 'sol' ? eL : m === 'sag' ? eR : m === 'mod' ? Math.max(eL, eR) : e0;
+  const amber = !live && m === 'gec', more = fade < 1 || (ui.power && (bs <= 1.2 || sweep < 1 || amber));
+  const k = [m, d, ui.vl, ui.vr, ui.stereo, ui.power, ui.locked, live, fade, bf, lvNow.toFixed(2), sweep < 1 ? sweep : 1, amber ? blink.toFixed(2) : 0].join();
+  if (k === ringKey && bs > 1.2) return more; ringKey = k;                      // nothing changed: keep the picture
+  rg.clearRect(0, 0, 352, 352);
+  const sk = m + (m === 'gec' ? ui.d < 0 : m === 'mod' ? ui.stereo : '');
+  if (sk !== scaleKey) { scaleKey = sk; printScale(sg, m); }
+  rg.globalAlpha = (ui.power ? 1 : 0.55) * (0.3 + 0.7 * fade); rg.drawImage(scaleCv, 0, 0, 352, 352); rg.globalAlpha = 1;
+  for (let i = 0; i < N; i++) {
+    const deg = LED[i].deg; let c = null, a = 0;
+    if (!ui.power) { cols[i] = null; als[i] = 0; continue; }
+    if (bs < BOOT) {                                                // power-on self test: one lap in the four parameter colours
+      const f = ((deg + 360) % 360) / 360, w = 1 - (bs / BOOT * 1.3 - f) * 3.4, lit = w > 0 && w <= 1;
+      cols[i] = lit ? RGB[LAP[Math.floor(f * 4)]] : null; als[i] = lit ? w : 0; continue;
+    }
+    if (m === 'gec') {
+      if (!live) { if (Math.abs(deg) < 5.7) { c = AMBER_RGB; a = 0.25 + 0.75 * blink; } }
+      else {
+        let p = deg * s; if (p < -4) p += 360; p /= 0.6;           // position along the arc, in ms
+        if (p <= ad + 3.2) {
+          const e = e0, first = p <= 6.5, tail = p >= ad - 6.5;
+          if (ui.locked) { c = RGB.mod; a = (first || tail ? 0.55 : 0.34) + 0.45 * e; }
+          else if (first) { c = d >= 0 ? RGB.sol : RGB.sag; a = 0.5 + 0.5 * e; }
+          else if (tail) { c = d >= 0 ? RGB.sag : RGB.sol; a = 0.5 + 0.5 * e; }
+          else { c = RGB.gec; a = 0.24 + 0.72 * e; }
+        }
+        if (ui.locked && sweep < 1) { const w = Math.max(0, 1 - Math.abs((deg + 180) / 360 - sweep) * 7); if (w > a) { c = RGB.mod; a = w; } }
+      }
+    } else if (m === 'mod') {
+      if (Math.abs(deg) <= 100) {
+        if (!ui.stereo) { c = RGB.mod; a = 0.24 + 0.76 * Math.max(eL * lv, eR * rv); }
+        else if (Math.abs(deg) > 5) { c = deg < 0 ? RGB.sol : RGB.sag; a = 0.24 + 0.76 * (deg < 0 ? eL * lv : eR * rv); }
+      }
+    } else {
+      const v = m === 'sol' ? ui.vl : ui.vr, end = -135 + v * 1.35;
+      if (deg >= -136 && deg <= end + 0.6) {
+        const e = m === 'sol' ? eL : eR, f = (deg + 135) / Math.max(1, end + 135);
+        c = RGB[m]; a = f < e * 1.1 ? 0.95 : 0.28; if (end - deg < 4) a = Math.max(a, 0.7);
+      }
+    }
+    cols[i] = c; als[i] = a * fade * bf;
+  }
+  // Light spilling onto the groove floor.
+  rg.save(); rg.beginPath(); rg.arc(RC, RC, 123.5, 0, TAU); rg.arc(RC, RC, 97, 0, TAU); rg.clip('evenodd'); rg.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < N; i++) if (cols[i] && als[i] > 0.2) {
+    const L = LED[i]; rg.globalAlpha = als[i] * 0.17; rg.drawImage(spill(cols[i]), L.x - 15, L.y - 15, 30, 30);
+  }
+  rg.restore();
+  rg.beginPath();                                                               // the unlit ones in one go
+  for (let i = 0; i < N; i++) if (!cols[i]) { const L = LED[i]; rg.moveTo(L.x + 1.9, L.y); rg.arc(L.x, L.y, 1.9, 0, TAU); }
+  rg.fillStyle = 'rgba(255,255,255,.055)'; rg.fill();
+  for (let i = 0; i < N; i++) {
+    const L = LED[i], c = cols[i], a = Math.min(1, als[i]);
+    if (!c || !(a > 0)) continue;
+    const g = glow(c, Math.round(a * 64)), h = g.width / 4;                     // half its size in units
+    rg.globalAlpha = a; rg.drawImage(g, L.x - h, L.y - h, h * 2, h * 2);
+    rg.fillStyle = `rgb(${c})`; rg.beginPath(); rg.arc(L.x, L.y, 2.6, 0, TAU); rg.fill();
+    if (a > 0.72) { rg.globalAlpha = Math.min(1, (a - 0.72) * 2.6); rg.fillStyle = '#fff'; rg.beginPath(); rg.arc(L.x, L.y, 1, 0, TAU); rg.fill(); }
+  }
+  rg.globalAlpha = 1;
+  const lvText = lvNow.toFixed(2);                                              // the marker on the dial breathes with whatever the selected ear is playing
+  if (lvText !== markLv) { markLv = lvText; mark.style.setProperty('--lv', lvText); }   // on the marker itself: nothing else needs restyling
+  return more;
+}
+
+// ---------- display: thin line art and one big number ----------
+const og = $('oled').getContext('2d'), OW = 332, OH = 204, SPAN = 620;
+// Monoline numerals on a 10 x 16 grid, drawn as strokes so they stay one line thick at any size.
+const GAP = 3.4, GL = {};
+for (const [ch, w, p] of [
+  ['0', 10, 'M5 0A5 5 0 0 1 10 5L10 11A5 5 0 0 1 0 11L0 5A5 5 0 0 1 5 0Z'],
+  ['1', 5, 'M0.4 3.4L4.6 0L4.6 16'],
+  ['2', 10, 'M0 5A5 5 0 1 1 8.6 8.5L0 16L10 16'],
+  ['3', 10, 'M0.9 2.3A4.6 4.2 0 1 1 5 8.4A5 3.8 0 1 1 0.6 14M3.4 8.4L5 8.4'],
+  ['4', 10, 'M7.6 16L7.6 0L0 11.2L10 11.2'],
+  ['5', 10, 'M9.2 0L1.6 0L1 7.6A5.2 5 0 1 1 0.4 13.6'],
+  ['6', 10, 'M8.8 1C3.5 0 0 4.5 0 10.8A5 5.2 0 1 0 10 10.8A5 5.2 0 1 0 0 10.8'],
+  ['7', 10, 'M0 0L10 0L3.6 16'],
+  ['8', 10, 'M5 0A4.2 4.1 0 1 1 5 8.2A4.2 4.1 0 1 1 5 0M5 8.2A5 3.9 0 1 1 5 16A5 3.9 0 1 1 5 8.2'],
+  ['9', 10, 'M10 5.2A5 5.2 0 1 0 0 5.2A5 5.2 0 1 0 10 5.2C10 11.5 6.5 16 1.2 15'],
+  ['-', 7, 'M0.5 8.6L6.5 8.6'],
+]) GL[ch] = { w, p: new Path2D(p) };
+function num(og, str, x, top, h, col, lw, glow = 0) {
+  const sc = h / 16; let cx = x;
+  og.save(); og.strokeStyle = col; og.lineCap = 'round'; og.lineJoin = 'round'; og.shadowColor = col; og.shadowBlur = glow;
+  for (const ch of str) { const gl = GL[ch]; if (!gl) continue; og.save(); og.translate(cx, top); og.scale(sc, sc); og.lineWidth = lw / sc; og.stroke(gl.p); og.restore(); cx += (gl.w + GAP) * sc; }
+  og.restore(); return cx - GAP * sc;
+}
+function text(s, x, y, px, col, align = 'left', w = 400) { og.font = `${w} ${px}px ${FONT}`; og.textAlign = align; og.fillStyle = col; og.fillText(s, x, y); }
+// The big number glows, so it is kept as a bitmap until it looks different.
+const numCv = document.createElement('canvas'), ng = numCv.getContext('2d'); numCv.width = 664; numCv.height = 200;
+let numKey = '';
+function bigNum(v, col, alpha) {
+  const long = v.length > 3, key = v + col + alpha;
+  if (key !== numKey) {
+    numKey = key; ng.setTransform(1, 0, 0, 1, 0, 0); ng.clearRect(0, 0, 664, 200); ng.setTransform(2, 0, 0, 2, 0, -48); ng.globalAlpha = alpha;
+    num(ng, v, 17, long ? 47 : 42, long ? 44 : 52, col, 2.5, 8);
+  }
+  og.globalAlpha = 1; og.drawImage(numCv, 0, 24, 332, 100);
+}
+// Text measuring, once for each string: the width of a title and a line cut to fit beside the head.
+const titleW = new Map(), cut = new Map();
+function widthOfTitle(s) {
+  let w = titleW.get(s); if (w == null) { og.font = `600 14px ${FONT}`; titleW.set(s, (w = og.measureText(s).width)); }
+  return w;
+}
+function fit(s) {
+  let r = cut.get(s); if (r != null) return r;
+  og.font = `400 14px ${FONT}`; let u = s; while (u.length > 2 && og.measureText(u + (u === s ? '' : '…')).width > 142) u = u.slice(0, -1);
+  if (cut.size > 200) cut.clear();                                              // device names come and go
+  cut.set(s, (r = u === s ? s : u.trimEnd() + '…')); return r;
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { titleW.clear(); cut.clear(); scaleKey = ringKey = numKey = ''; wake(); });
+// Level history as thin bars, newest on the right. Both ears show the same history; the time scale is SPAN ms across the trace.
+function trace(x0, x1, y, h, col, gain, A) {
+  og.strokeStyle = col; og.lineWidth = 1.6; og.lineCap = 'round';
+  const n = Math.floor((x1 - x0) / 4) + 1;
+  const dots = new Path2D();                                                    // the silent bars all look alike: one stroke
+  for (let i = 0; i < n; i++) {
+    const v = gain ? Math.min(1, env((1 - i / (n - 1)) * SPAN) * gain) : 0, x = x0 + i * 4;
+    if (!v) { dots.moveTo(x, y - 0.3); dots.lineTo(x, y + 0.3); continue; }
+    og.globalAlpha = A * (0.34 + 0.66 * v); og.beginPath(); og.moveTo(x, y - 0.3 - v * h); og.lineTo(x, y + 0.3 + v * h); og.stroke();
+  }
+  og.globalAlpha = A * 0.34; og.stroke(dots);
+  og.globalAlpha = A;
+}
+function padlock(x, y, col) {
+  og.strokeStyle = col; og.lineWidth = 1.4; og.lineJoin = 'round';
+  og.beginPath(); og.roundRect(x, y + 5, 10, 7.5, 1.8); og.stroke();
+  og.beginPath(); og.moveTo(x + 2.4, y + 5); og.lineTo(x + 2.4, y + 3.2); og.arc(x + 5, y + 3.2, 2.6, Math.PI, 0); og.lineTo(x + 7.6, y + 5); og.stroke();
+}
+function boot(p) {
+  og.globalAlpha = Math.min(1, p * 5) * (p > 0.8 ? (1 - p) / 0.2 : 1);
+  text('duoear', 16, 74, 34, '#ececf0', 'left', 300);
+  const e = 1 - Math.pow(1 - Math.min(1, p * 1.5), 3);
+  LAP.forEach((k, i) => { og.fillStyle = COL[k]; og.fillRect(17 + i * 25, 90, 22 * clamp(e * 4 - i, 0, 1), 2); });
+  og.globalAlpha = 1;
+}
+const SOFT = 'rgba(236,236,240,.72)', waits = (d) => (d === 0 ? T('Bekleme yok', 'No delay') : d > 0 ? T('Sağ kulak bekliyor', 'Right ear waits') : T('Sol kulak bekliyor', 'Left ear waits'));
+// The two lines under the number: what the delay does, or what is wrong.
+function message(now) {
+  const lA = isAbs(ui.left), rA = isAbs(ui.right);
+  if (ui.sink.state === 'missing' || ui.sink.state === 'error') return [T(['Ses kaynağı', 'bulunamadı'], ['Sound source', 'not found']), 1];
+  if (ui.err != null) return [T(['Windows çıkışı', 'ayarlanamadı'], ['Could not set the', 'Windows output']), 1];
+  if (lA && rA) return [T(['İki kulak da', 'bağlı değil'], ['Neither ear', 'is connected']), 1];
+  if (lA || rA) return [[earOf(lA ? 'L' : 'R'), word((lA ? ui.left : ui.right).state)], 1];
+  if (ui.locked) return now - ui.nopeAt < 1100 ? [T(['Kilitli, açmak için', 'Kilit tuşuna bas'], ['Locked, press', 'Lock to change it']), 2] : [[T('Kilitli', 'Locked')], 0];
+  if (ui.tick) return [T(['Tek tık duyana', 'kadar çevir'], ['Turn until you', 'hear one tick']), 2];
+  if (ui.leUnset) return [T(['LE Audio bağlandı,', 'gecikmeyi ayarla'], ['LE Audio is on,', 'set the delay']), 1];
+  return [[waits(ui.d)], 0];
+}
+// Returns true while it needs further frames for something other than sound.
+function drawOled(now) {
+  const moving = !!head.gl && head.t !== (su.open ? 1 : 0);                     // the display is growing or shrinking
+  og.setTransform(2, 0, 0, 2, 0, 0); og.globalAlpha = 1; og.shadowBlur = 0; og.clearRect(0, 0, OW, OH); og.textBaseline = 'alphabetic';
+  if (head.t >= 1) return moving;
+  if (!ui.power) { text(T('Kapalı', 'Off'), 16, 74, 26, 'rgba(236,236,240,.5)', 'left', 300); text(T('Ses normal çalıyor', 'Sound plays as usual'), 16, 98, 13, 'rgba(236,236,240,.42)'); return moving; }
+  const bt = (now - ui.bootAt) / 1000; if (bt < BOOT) { boot(bt / BOOT); return true; }
+  const bf = clamp((bt - BOOT) / 0.25, 0, 1), m = ui.mode, d = ui.d, ad = Math.abs(d), lv = Math.min(1.3, ui.vl / 100), rv = Math.min(1.3, ui.vr / 100);
+  const lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs, k = clamp((now - ui.modeAt) / 220, 0, 1), A = bf * k;
+  const lock = m === 'gec' && ui.locked, c = lock ? COL.mod : COL[m];
+  og.globalAlpha = A; og.save(); og.translate((1 - k) * (1 - k) * -10, 0);
+  // title, number, words
+  const title = m === 'gec' ? T('Gecikme', 'Delay') : m === 'mod' ? T('Kanal', 'Channel') : earOf(m === 'sol' ? 'L' : 'R'), tw = widthOfTitle(title);
+  text(title, 16, 28, 14, c, 'left', 600);
+  if (m !== 'mod') text(m === 'gec' ? 'ms' : '%', 16 + tw + 6, 28, 14, 'rgba(236,236,240,.45)');
+  if (lock) padlock(16 + tw + 34, 15, COL.mod);
+  if (m === 'mod') { text(ui.stereo ? 'Stereo' : 'Mono', 14, 84, 42, '#f1f1f4', 'left', 300); }
+  else { bigNum(String(m === 'gec' ? d : m === 'sol' ? ui.vl : ui.vr), c, A * (m === 'gec' && !live ? 0.35 : 1)); og.globalAlpha = A; }
+  let lines, tone;
+  if (m === 'gec') [lines, tone] = message(now);
+  else if (m === 'mod') [lines, tone] = [ui.stereo ? T(['Sol sola, sağ sağa'], ['Left to left,', 'right to right']) : T(['Tüm ses iki kulağa'], ['All sound', 'to both ears']), 0];
+  else { const e = m === 'sol' ? ui.left : ui.right, off = isAbs(e); lines = [e.label || T('Cihaz yok', 'No device')]; tone = 0; if (off) { lines.push(word(e.state)); tone = 1; } else if (e.le) lines.push('LE Audio'); }
+  if (tone === 1) og.globalAlpha = A * (0.7 + 0.3 * Math.sin(now / 260));
+  lines.forEach((s, i) => text(fit(s), 16, 118 + i * 17, 14, tone === 1 ? AMBER : tone === 2 ? '#f1f1f4' : SOFT));
+  og.restore(); og.globalAlpha = A;
+  // both ears on one time line; the bracket between them is the delay
+  const quiet = ui.tick && m === 'gec', yL = 168, yR = 188;
+  const cl = m === 'mod' && !ui.stereo ? COL.mod : COL.sol, cr = m === 'mod' && !ui.stereo ? COL.mod : COL.sag;
+  const dimL = m === 'sag' ? 0.3 : 1, dimR = m === 'sol' ? 0.3 : 1;
+  og.globalAlpha = A * dimL; text('L', 16, yL + 4.5, 13, cl, 'left', 700); og.globalAlpha = A * dimR; text('R', 16, yR + 4.5, 13, cr, 'left', 700);
+  trace(34, 314, yL, 6.5, lAbs ? AMBER : cl, lAbs || quiet ? 0 : lv, A * dimL * (lAbs ? 0.5 : 1));
+  trace(34, 314, yR, 6.5, rAbs ? AMBER : cr, rAbs || quiet ? 0 : rv, A * dimR * (rAbs ? 0.5 : 1));
+  if (m === 'gec' && ad > 0 && live) {
+    const xs = 314 - (ad / SPAN) * 280, y = (yL + yR) / 2; og.globalAlpha = A; og.strokeStyle = c; og.lineWidth = 1.6; og.lineCap = 'round';
+    og.beginPath(); og.moveTo(xs, y); og.lineTo(314, y); og.moveTo(xs, y - 3); og.lineTo(xs, y + 3); og.moveTo(314, y - 3); og.lineTo(314, y + 3); og.stroke();
+  }
+  // still moving: the fades after start-up and a mode change, a pulsing warning, the "it is locked" hint
+  return moving || bf < 1 || k < 1 || tone === 1 || (ui.locked && now - ui.nopeAt < 1150);
+}
+
+// Nothing runs while the window is hidden, and nothing at all once the picture stands still.
+function frame(now) {
+  raf = 0; NOW = now; if (document.hidden) return;
+  if (asleep) { asleep = false; head.at = now - 1000 / 60; }                  // the first step after a rest is one frame long
+  const changed = dirty; dirty = false;
+  sample(now);
+  const sounding = now - soundAt < SPAN + 100;                                 // until the last bar has left the trace
+  let more = sounding;
+  if (!card.on) {
+    if (!su.open && !pf.open) more = drawRing(now) || more;
+    const unseen = (pf.open && now - pf.at > 500) || (su.open && head.t >= 1);   // faded out behind the settings, or grown over by setup
+    if (changed || ((sounding || oledMoves) && !unseen)) oledMoves = drawOled(now);
+    more = (oledMoves && !unseen) || more;
+  }
+  more = drawHead(now) || more;
+  if (more || dirty) schedule(); else asleep = true;
+}
+document.addEventListener('visibilitychange', () => { refAt = 0; head.at = performance.now(); wake(); });
+// A safety net beside the handlers themselves: any input, a resize and a new pixel ratio draw at least once.
+for (const n of ['pointerdown', 'pointerup', 'keydown', 'wheel']) window.addEventListener(n, wake, { capture: true, passive: true });
+window.addEventListener('resize', wake);
+const watchRatio = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { wake(); watchRatio(); }, { once: true });
+watchRatio();
+relabel(); sync(); schedule();
+window.addEventListener('load', () => { send('ready'); send('devices'); });
+
+// ---------- out of the tray and back ----------
+// The window opens out of the tray icon with a spring and returns into it. (x, y): the icon's middle in page px, usually just below the page.
+const SOFT_SPRING = 'linear(0, 0.041, 0.136, 0.256, 0.382, 0.501, 0.608, 0.7, 0.776, 0.838, 0.886, 0.922, 0.949, 0.969, 0.983, 0.992, 0.998, 1.002, 1.004, 1.005, 1.005, 1.005, 1.004, 1.004, 1.003, 1.002, 1.002, 1.001, 1)';
+const SPRING = 'linear(0, 0.053, 0.179, 0.338, 0.504, 0.656, 0.785, 0.888, 0.963, 1.014, 1.045, 1.06, 1.063, 1.059, 1.051, 1.041, 1.03, 1.021, 1.013, 1.006, 1.002, 0.999, 0.997, 0.996, 0.996, 0.996, 0.997, 0.997, 1)';   // the small card may bounce a little more
+let moving = null;
+function fly(el, x, y, out, ms, done, easing = SPRING) {
+  if (moving) { moving.onfinish = null; moving.cancel(); }
+  const r = el.getBoundingClientRect(); el.style.transformOrigin = `${x - r.left}px ${y - r.top}px`;
+  const away = { transform: 'scale(.32)', opacity: 0 }, here = { transform: 'none', opacity: 1 };
+  moving = out ? el.animate([here, away], { duration: ms, easing: 'cubic-bezier(.5, 0, .9, .5)', fill: 'forwards' })
+    : el.animate([{ ...away }, { opacity: 1, offset: 0.22 }, here], { duration: ms, easing });
+  moving.onfinish = () => { const m = moving; moving = null; if (done) done(); m.cancel(); };
+}
+function enter(x, y) { endNote(); document.documentElement.classList.remove('away'); fly(app, x, y, false, 520, null, SOFT_SPRING); if (ui.power && !su.open) head.vy += 5; wake(); }
+function leave(x, y) { if (pf.open) closePrefs(); fly(app, x, y, true, 190, () => { document.documentElement.classList.add('away'); send('win:gone'); }); }
+
+// ---------- the card by the tray ----------
+// While the window is closed the host shows it small and hands over what changed: { kind, ... } (see `note` in the protocol). The card stays a
+// moment, longer under the pointer, and a click opens DuoEar.
+const card = { on: false, leaving: false, ear: null, until: 0, timer: 0, over: false, x: 0, y: 0, dim: false };
+const NOTE = {
+  power: (n) => (n.on ? [T('DuoEar açık', 'DuoEar is on'), T('Ses iki kulağına birden gidiyor', 'Sound goes to both ears')] : [T('DuoEar kapalı', 'DuoEar is off'), T('Ses normal çalıyor', 'Sound plays as usual')]),
+  profile: (n) => [n.name, T('Profil değişti', 'Profile changed')],
+  lost: (n) => [T(`${earOf(n.ear)} koptu`, `${earOf(n.ear)} disconnected`), n.label],
+  back: (n) => [T(`${earOf(n.ear)} bağlandı`, `${earOf(n.ear)} connected`), n.label],
+  tick: (n) => (n.on ? [T('Test tıkı açık', 'Test tick is on'), T('Tek tık duyana kadar ayarla', 'Adjust until you hear one tick')] : [T('Test tıkı kapalı', 'Test tick is off'), `${T('Gecikme', 'Delay')} ${ui.d} ms`]),
+  delay: (n) => [`${n.ms} ms`, waits(n.ms)],
+};
+function note(n, x, y) {
+  const f = NOTE[n && n.kind]; if (!f) { send('note:done'); return; }
+  const [title, sub] = f(n), fresh = !card.on, el = $('card');
+  if (card.leaving && moving) { moving.onfinish = null; moving.cancel(); moving = null; }   // the last card was on its way out: it stays for this one
+  card.leaving = false;
+  card.on = true; card.x = x; card.y = y; card.ear = n.ear || null; card.dim = n.kind === 'power' && !n.on;
+  document.documentElement.classList.add('note'); el.dataset.kind = n.kind; el.classList.toggle('left', n.ear === 'L');
+  $('cardT').textContent = title; $('cardS').textContent = sub;
+  if (n.kind === 'back') head.ping[n.ear] = performance.now() + 260;
+  if (n.kind === 'power' && n.on) head.ping.L = head.ping.R = performance.now() + 260;
+  if (fresh) { $('cardH').appendChild($('head')); head.key = ''; if (card.ear) { head.yaw = 0; head.vy = 0; } if (head.gl && head.gl.resize) head.gl.resize(); fly(el, x, y, false, 560); }
+  else if (n.kind !== 'delay') { const t = $('cardB'); t.getAnimations().forEach((a) => a.cancel()); t.animate([{ opacity: 0, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2, .8, .3, 1)' }); }
+  wake();
+  stay(n.kind === 'delay' ? 1500 : n.kind === 'lost' ? 4500 : 2600);
+}
+function stay(ms) { clearTimeout(card.timer); card.timer = setTimeout(() => { if (card.over) stay(700); else dropNote(); }, ms); }
+function dropNote() { clearTimeout(card.timer); if (!card.on) return; card.leaving = true; fly($('card'), card.x, card.y, true, 190, () => { endNote(); send('note:done'); }); }
+function endNote() {
+  if (!card.on) return;
+  clearTimeout(card.timer); card.on = card.over = card.leaving = false; card.ear = null; card.dim = false;
+  document.documentElement.classList.remove('note'); $('oled').after($('head')); if (head.gl && head.gl.resize) head.gl.resize(); head.key = ''; wake();
+}
+$('card').addEventListener('pointerenter', () => { card.over = true; });
+$('card').addEventListener('pointerleave', () => { card.over = false; stay(700); });
+$('card').addEventListener('click', () => { clearTimeout(card.timer); fly($('card'), card.x, card.y, true, 120, () => { document.documentElement.classList.add('away'); endNote(); send('note:open'); }); });
+if (window.ipc) document.documentElement.classList.add('away');                 // in the program the page waits for the host's word to come out
+Object.assign(window.duoear, { enter, leave, note });
+// ================= PREVIEW: only when opened in a normal browser (no window.ipc). Fake host + synthetic level. =================
+// URL parameters: le=1 (the hearing aid plays over LE Audio) or le=unset (and its delay was never set), first=1 (no profile yet: setup opens after the boot animation), setup=1 (open straight into setup),
+// power, offset, stereo, tick, locked, left / right / sink (force that ear's state, e.g. left=missing), error=1, quiet=1.
+if (!window.ipc) {
+  document.documentElement.classList.add('preview');
+  const DEV = [
+    { name: 'Kulaklıklar (İşitme cihazı)', bt: true, le: new URLSearchParams(location.search).has('le'), label: 'İşitme cihazı' },
+    { name: 'Kulaklık (EarPods)', bt: null, label: 'EarPods' },
+    { name: 'Hoparlör (JBL Flip 4)', bt: false, label: 'JBL Flip 4' },
+    { name: 'Monitör (HDMI)', bt: null, label: 'Monitör' },
+    { name: 'Hoparlör (Steam Streaming Speakers)', bt: null, label: 'Steam Speakers' },
+    { name: 'Hoparlör (USB Audio)', bt: null, label: 'USB Audio' },
+  ];
+  const SINK = { label: 'Realtek Digital Output', name: 'Realtek Digital Output (Realtek(R) Audio)', state: 'playing' };
+  const q = new URLSearchParams(location.search), first = q.get('first') === '1';
+  const offset = q.has('offset') ? clamp(Math.round(+q.get('offset') || 0), -500, 500) : 195;
+  const fake = {
+    power: q.get('power') !== '0', busy: false, offset: first ? 0 : offset, volL: 100, volR: 100,
+    stereo: q.get('stereo') === '1', tick: q.get('tick') === '1' && q.get('power') !== '0', locked: q.get('locked') === '1',
+    devs: DEV.map((d) => ({ ...d })), watching: false, prefs: { language: q.get('lang') || 'tr', autostart: true, live: true, notes: true, output: true, lowlat: true, bridge: true, version: '0.1.0', sources: [{ name: SINK.name, label: SINK.label, on: true }, { name: 'Monitör (HDMI)', label: 'Monitör', on: false }, { name: 'Hoparlör (USB Audio)', label: 'USB Audio', on: false }] },   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
+    profiles: first ? [] : [
+      { id: 'p1', name: 'Ev', left: DEV[0].name, right: DEV[1].name, offset, volL: 100, volR: 100, stereo: false },
+      { id: 'p2', name: 'Salon', left: DEV[0].name, right: DEV[2].name, offset: 40, volL: 100, volR: 100, stereo: false },
+    ],
+    profile: first ? null : 'p1', nextId: 3, error: q.get('error') === '1' ? 'Preview error' : null,
+    ov: { left: q.get('left') ? { state: q.get('left') } : {}, right: q.get('right') ? { state: q.get('right') } : {}, sink: q.get('sink') ? { state: q.get('sink') } : {} },   // forced fields
+  };
+  if (q.get('setup') === '1') ui.openOnPush = true;
+  const inner = (n) => { const a = n ? n.indexOf('(') : -1, z = n ? n.lastIndexOf(')') : -1; return a >= 0 && z > a ? n.slice(a + 1, z) : n || ''; };   // the text inside the parentheses
+  // One ear of the active profile as the host reports it: a device that is unplugged or whose Bluetooth link is down is "missing".
+  const earOf = (name) => {
+    if (name == null) return { label: '', name: null, state: 'unused' };
+    const d = fake.devs.find((x) => x.name === name), k = DEV.find((x) => x.name === name);
+    return { label: k ? k.label : inner(name), name, state: !d || d.bt === false ? 'missing' : 'playing', le: !!(d && d.le) };
+  };
+  const snapshot = () => {
+    const ap = fake.profiles.find((p) => p.id === fake.profile) || null;
+    return {
+      power: fake.power, busy: false, offset: fake.offset, leUnset: q.get('le') === 'unset', volL: fake.volL, volR: fake.volR, stereo: fake.stereo, tick: fake.tick, locked: fake.locked,
+      left: Object.assign(earOf(ap && ap.left), fake.ov.left), right: Object.assign(earOf(ap && ap.right), fake.ov.right), sink: Object.assign({ ...SINK }, fake.ov.sink),
+      error: fake.error, profiles: fake.profiles.map(({ id, name, left, right }) => ({ id, name, left, right })), profile: fake.profile, setup: fake.profiles.length === 0,
+      lang: fake.prefs.language === 'en' ? 'en' : 'tr', settings: { ...fake.prefs, source: (fake.prefs.sources.find((x) => x.on) || { label: 'Realtek Digital Output' }).label, sources: fake.prefs.sources.map((x) => ({ ...x })) },
+    };
+  };
+  const pushFake = () => setTimeout(() => window.duoear.state(snapshot()), 30);
+  // The host replaces its profile list with the saved one. A profile keeps its delay, volumes and channel mode; a new one starts from the current values.
+  function saveFake(json) {
+    let d; try { d = JSON.parse(json); } catch (e) { return; }
+    if (!d || !Array.isArray(d.profiles) || !d.profiles.length) return;
+    const ap = fake.profiles.find((p) => p.id === fake.profile);
+    if (ap) Object.assign(ap, { offset: fake.offset, volL: fake.volL, volR: fake.volR, stereo: fake.stereo });    // stash the values of the profile that was active
+    fake.profiles = d.profiles.map((p) => {
+      const old = p.id != null ? fake.profiles.find((o) => o.id === p.id) : null, src = old || fake;
+      return { id: old ? old.id : 'p' + fake.nextId++, name: String(p.name).slice(0, 24), left: p.left ?? null, right: p.right ?? null, offset: src.offset, volL: src.volL, volR: src.volR, stereo: src.stereo };
+    });
+    const act = fake.profiles[clamp(d.active | 0, 0, fake.profiles.length - 1)];
+    fake.profile = act.id; fake.offset = act.offset; fake.volL = act.volL; fake.volR = act.volR; fake.stereo = act.stereo;   // the main screen takes the active profile's values
+  }
+  window.ipc = { postMessage(m) {
+    if (m.startsWith('profile:save:')) { saveFake(m.slice(13)); pushFake(); return; }       // the JSON contains ':' - do not split it
+    const [c, a, b] = m.split(':');
+    if (c === 'devices') {
+      fake.watching = a !== 'off';
+      if (fake.watching) setTimeout(() => window.duoear.devices(fake.devs.map((x) => ({ ...x }))), 30);
+      return;
+    }
+    else if (c === 'offset') fake.offset = clamp(+a, -500, 500);
+    else if (c === 'vol') fake[a === 'L' ? 'volL' : 'volR'] = clamp(+b, 0, 200);
+    else if (c === 'stereo') fake.stereo = a === '1';
+    else if (c === 'power') { fake.power = a === '1'; if (!fake.power) fake.tick = false; }
+    else if (c === 'tick') fake.tick = a === '1' && fake.power;
+    else if (c === 'lock') fake.locked = a === '1';
+      else if (c === 'set') fake.prefs[a] = a === 'language' ? m.slice(13) : m.endsWith(':1');
+      else if (c === 'source') fake.prefs.sources = fake.prefs.sources.map((x) => ({ ...x, on: x.name === m.slice(7) }));
+    else if (c !== 'ready') return;
+    pushFake();
+  } };
+  // Console helpers: __preview.push({ left: { state: 'missing' }, offset: -80 }) changes the state; __preview.devices([...]) changes the device list
+  // (as when something is plugged in or out) and the host sends it again while the UI is watching; __preview.openSetup() acts like the tray menu.
+  window.__preview = {
+    push(patch) {
+      for (const k in patch) { if (patch[k] && typeof patch[k] === 'object' && fake.ov[k]) Object.assign(fake.ov[k], patch[k]); else fake[k] = patch[k]; }
+      pushFake();
+    },
+    devices(list) { fake.devs = list; setTimeout(() => { if (fake.watching) window.duoear.devices(fake.devs.map((x) => ({ ...x }))); window.duoear.state(snapshot()); }, 30); },
+    openSetup() { window.duoear.openSetup(); },
+  };
+  if (q.get('quiet') !== '1') (function feed(t) {
+    const p = (t / 1000) % 1;                                      // a big pulse on the beat, a smaller one between
+    if (fake.power) window.duoear.level(Math.max(0.55 * Math.exp(-p * 9), 0.22 * Math.exp(-((p + 0.5) % 1) * 9)) + 0.02 * Math.random());
+    requestAnimationFrame(feed);
+  })(performance.now());
+}
+</script>
+<script src="tuslar.js"></script>
+</body>
+</html>
