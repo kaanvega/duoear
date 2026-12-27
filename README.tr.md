@@ -5,8 +5,8 @@
 [English](README.md) &nbsp;·&nbsp; [Teknik ayrıntılar (İngilizce)](docs/details.md)
 
 <p align="center">
-  <img src="docs/main.png" width="380" alt="DuoEar ana penceresi: ekranda 180 ms gecikme, büyük bir kadran ve altı yuvarlak tuş">
-  <img src="docs/setup.png" width="380" alt="DuoEar kurulum ekranı: çizgiyle çizilmiş kafa, mavi sol kulak, turuncu sağ kulak ve cihaz listesi">
+  <img src="docs/main.png" width="48%" alt="DuoEar ana penceresi: ekranda 180 ms gecikme, büyük bir kadran ve altı yuvarlak tuş">
+  <img src="docs/setup.png" width="48%" alt="DuoEar kurulum ekranı: çizgiyle çizilmiş kafa, mavi sol kulak, turuncu sağ kulak ve cihaz listesi">
 </p>
 
 Bir kulağında işitme cihazı varsa ve öbürüyle iyi duyuyorsan Windows seni seçim yapmaya zorlar: ses ya cihaza gider ya kulaklığa. İkisine birden çaldığında da Bluetooth geç kalır ve her şeyi iki kez duyarsın. DuoEar ikisine birden çalar, kablolu tarafı da Bluetooth yetişene kadar bekletir.

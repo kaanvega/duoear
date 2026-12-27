@@ -6,8 +6,8 @@
 &nbsp;·&nbsp; [Türkçe](README.tr.md) &nbsp;·&nbsp; [Technical details](docs/details.md)
 
 <p align="center">
-  <img src="docs/main.png" width="380" alt="DuoEar main window: a 180 ms delay on the display, one large dial and six round keys">
-  <img src="docs/setup.png" width="380" alt="DuoEar setup screen: a head drawn in outline with the left ear in blue and the right ear in orange, and a list of devices">
+  <img src="docs/main.png" width="48%" alt="DuoEar main window: a 180 ms delay on the display, one large dial and six round keys">
+  <img src="docs/setup.png" width="48%" alt="DuoEar setup screen: a head drawn in outline with the left ear in blue and the right ear in orange, and a list of devices">
 </p>
 
 If you wear a hearing aid in one ear and hear well with the other, Windows makes you choose: sound goes to the hearing aid or to the headphone. Play it on both and Bluetooth arrives late, so you hear everything twice. DuoEar plays to both and holds the wired side back until they match.
