@@ -66,6 +66,8 @@ fn main() {
         ..duoear::Settings::default()
     });
 
+    settings.language.apply();
+
     // Runs the event loop until the program quits (the process ends from
     // inside the loop's last event); comes back only if the UI could not start.
     app::run(settings, instance, &args);

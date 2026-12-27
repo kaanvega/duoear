@@ -9,6 +9,7 @@ use crossterm::terminal;
 use duoear::session::describe_devices;
 use duoear::settings;
 use duoear::transport::{render_transports, transport_of, uses_classic_link};
+use duoear::{t, tf};
 use duoear::{Ctl, Session, SessionConfig, Status};
 use std::io::Write;
 use std::sync::atomic::Ordering::Relaxed;
@@ -43,7 +44,7 @@ fn parse_args() -> Result<Args> {
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
-        let mut value = |name: &str| it.next().ok_or_else(|| anyhow!("{name} bir değer ister"));
+        let mut value = |name: &str| it.next().ok_or_else(|| anyhow!("{}", tf!("{name} bir değer ister", "{name} needs a value")));
         match arg.as_str() {
             "-h" | "--help" => args.help = true,
             "-V" | "--version" => args.version = true,
@@ -56,7 +57,7 @@ fn parse_args() -> Result<Args> {
             "--a" => args.a = Some(value("--a")?),
             "--b" => args.b = Some(value("--b")?),
             "--seconds" => args.seconds = Some(value("--seconds")?.parse()?),
-            other => bail!("bilinmeyen argüman: {other} (--help ile seçenekleri görün)"),
+            other => bail!("{}", tf!("bilinmeyen argüman: {other} (--help ile seçenekleri görün)", "unknown argument: {other} (see --help)")),
         }
     }
     Ok(args)
@@ -64,23 +65,24 @@ fn parse_args() -> Result<Args> {
 
 fn print_help() {
     println!("duoear-cli {}", env!("CARGO_PKG_VERSION"));
-    println!("Kullanım: duoear-cli [SEÇENEKLER]");
+    println!("{}", tf!("Kullanım: duoear-cli [SEÇENEKLER]", "Usage: duoear-cli [OPTIONS]"));
     println!();
-    println!("Seçenekler:");
-    println!("  --list                 Çıkış/giriş cihazlarını ve bağlantı türlerini listele");
-    println!("  --src <AD>             Ses kaynağı (yutak) cihaz adı parçası");
-    println!("  --a <AD>               Sağ kulak (kablolu) cihaz adı parçası");
-    println!("  --b <AD>               Sol kulak (Bluetooth) cihaz adı parçası");
-    println!("  --manage-default       Windows varsayılan çıkışını oturum boyunca yutağa al");
-    println!("  --no-manage-default    Windows varsayılan çıkışını değiştirme");
-    println!("  --game-stream          İki çıkışta da düşük gecikmeli WASAPI akışı dene");
-    println!("  --tick                 Test tıkı açık başlat");
-    println!("  --seconds <N>          N saniye çalışıp çık (etkileşimsiz)");
-    println!("  -V, --version          Sürümü yazdır");
-    println!("  -h, --help             Bu yardımı göster");
+    println!("{}", tf!("Seçenekler:", "Options:"));
+    println!("{}", tf!("  --list                 Çıkış/giriş cihazlarını ve bağlantı türlerini listele", "  --list                 List output and input devices and how they are connected"));
+    println!("{}", tf!("  --src <AD>             Ses kaynağı (yutak) cihaz adı parçası", "  --src <NAME>           Part of the name of the sound source"));
+    println!("{}", tf!("  --a <AD>               Sağ kulak (kablolu) cihaz adı parçası", "  --a <NAME>             Part of the name of the right ear's device (wired)"));
+    println!("{}", tf!("  --b <AD>               Sol kulak (Bluetooth) cihaz adı parçası", "  --b <NAME>             Part of the name of the left ear's device (Bluetooth)"));
+    println!("{}", tf!("  --manage-default       Windows varsayılan çıkışını oturum boyunca yutağa al", "  --manage-default       Make the sound source the Windows default output while running"));
+    println!("{}", tf!("  --no-manage-default    Windows varsayılan çıkışını değiştirme", "  --no-manage-default    Leave the Windows default output alone"));
+    println!("{}", tf!("  --game-stream          İki çıkışta da düşük gecikmeli WASAPI akışı dene", "  --game-stream          Try the low latency WASAPI stream on both outputs"));
+    println!("{}", tf!("  --tick                 Test tıkı açık başlat", "  --tick                 Start with the test tick on"));
+    println!("{}", tf!("  --seconds <N>          N saniye çalışıp çık (etkileşimsiz)", "  --seconds <N>          Run for N seconds, then quit (no keys)"));
+    println!("{}", tf!("  -V, --version          Sürümü yazdır", "  -V, --version          Print the version"));
+    println!("{}", tf!("  -h, --help             Bu yardımı göster", "  -h, --help             Print this help"));
 }
 
 fn main() -> Result<()> {
+    settings::load().language.apply();
     let args = parse_args()?;
 
     if args.help {
@@ -94,7 +96,7 @@ fn main() -> Result<()> {
 
     if args.list {
         let (outs, ins) = describe_devices()?;
-        println!("Çıkış cihazları:");
+        println!("{}", tf!("Çıkış cihazları:", "Output devices:"));
         let paired = duoear::bluetooth::paired_devices();
         let transports = render_transports();
         for (name, line) in outs {
@@ -106,18 +108,18 @@ fn main() -> Result<()> {
             // The classic link state says nothing about LE Audio or ambiguous dual-mode outputs.
             let link = duoear::bluetooth::link_state(&name, &paired).filter(|_| uses_classic_link(transport));
             match link {
-                Some(true) => println!("  {line}  Bluetooth: bağlı"),
-                Some(false) => println!("  {line}  Bluetooth: bağlı değil"),
+                Some(true) => println!("{}", tf!("  {line}  Bluetooth: bağlı", "  {line}  Bluetooth: connected")),
+                Some(false) => println!("{}", tf!("  {line}  Bluetooth: bağlı değil", "  {line}  Bluetooth: not connected")),
                 None => println!("  {line}"),
             }
         }
-        println!("Giriş cihazları:");
+        println!("{}", tf!("Giriş cihazları:", "Input devices:"));
         for line in ins {
             println!("  {line}");
         }
         let defaults = duoear::default_device::default_outputs();
         if !defaults.is_empty() {
-            println!("Varsayılan çıkışlar:");
+            println!("{}", tf!("Varsayılan çıkışlar:", "Default outputs:"));
             for d in defaults {
                 println!("  {:<14} {}", d.role, d.name);
             }
@@ -153,8 +155,8 @@ fn main() -> Result<()> {
     print_devices(&shown, "\n");
 
     println!();
-    println!("Sol/Sağ ok: gecikme -/+ 5 ms   Aşağı/Yukarı: -/+ 1 ms   (artı = kablolu bekler)");
-    println!("M: mono/stereo   T: test tık   [ ]: kablolu ses   ; ': BT ses   Q: çıkış");
+    println!("{}", tf!("Sol/Sağ ok: gecikme -/+ 5 ms   Aşağı/Yukarı: -/+ 1 ms   (artı = kablolu bekler)", "Left/Right: delay -/+ 5 ms   Down/Up: -/+ 1 ms   (plus = the wired side waits)"));
+    println!("{}", tf!("M: mono/stereo   T: test tık   [ ]: kablolu ses   ; ': BT ses   Q: çıkış", "M: mono/stereo   T: test tick   [ ]: wired volume   ; ': BT volume   Q: quit"));
     println!();
 
     let run = ui_loop(&session, &mut shown, args.seconds);
@@ -173,20 +175,20 @@ fn print_devices(status: &Status, eol: &str) {
         let name = d.name.as_deref().unwrap_or(&d.needle);
         print!("{label}: {name} ({})", d.state);
         match &d.game_stream {
-            Some(Ok(us)) => print!(" [düşük gecikmeli akış, {:.1} ms]", *us as f64 / 1000.0),
-            Some(Err(e)) => print!(" [düşük gecikmeli akış açılamadı: {e}]"),
+            Some(Ok(us)) => print!("{}", tf!(" [düşük gecikmeli akış, {:.1} ms]", " [low latency stream, {:.1} ms]", *us as f64 / 1000.0)),
+            Some(Err(e)) => print!("{}", tf!(" [düşük gecikmeli akış açılamadı: {e}]", " [low latency stream failed: {e}]")),
             None => {}
         }
         print!("{eol}");
     };
-    line("Yutak   ", &status.sink);
-    line("A kablo ", &status.a);
+    line(t!("Yutak   ", "Source  "), &status.sink);
+    line(t!("A kablo ", "A wired "), &status.a);
     line("B BT    ", &status.b);
     if status.default_device_managed {
-        print!("Varsayılan çıkış yutağa alındı, çıkışta geri verilecek{eol}");
+        print!("{}", tf!("Varsayılan çıkış yutağa alındı, çıkışta geri verilecek{eol}", "The Windows output is taken over and given back on quit{eol}"));
     }
     if let Some(e) = &status.default_device_error {
-        print!("Varsayılan çıkış ayarlanamadı: {e}{eol}");
+        print!("{}", tf!("Varsayılan çıkış ayarlanamadı: {e}{eol}", "Could not set the default output: {e}{eol}"));
     }
 }
 
@@ -300,18 +302,16 @@ fn handle_key(ctl: &Ctl, code: KeyCode, modifiers: KeyModifiers) -> KeyOutcome {
 }
 
 fn print_status(ctl: &Ctl, same_line: bool) -> Result<()> {
-    let mut line = format!(
-        "gecikme {:+5} ms{} | {} | tık {} | ses A {:3}% B {:3}%",
+    let mut line = tf!("gecikme {:+5} ms{} | {} | tık {} | ses A {:3}% B {:3}%", "delay {:+5} ms{} | {} | tick {} | volume A {:3}% B {:3}%",
         ctl.effective_offset_ms(),
         if ctl.le_active.load(Relaxed) { " (LE)" } else { "" },
         if ctl.mono.load(Relaxed) { "mono  " } else { "stereo" },
-        if ctl.tick.load(Relaxed) { "açık  " } else { "kapalı" },
+        if ctl.tick.load(Relaxed) { t!("açık  ", "on ") } else { t!("kapalı", "off") },
         ctl.vol[0].load(Relaxed),
         ctl.vol[1].load(Relaxed),
     );
     for i in 0..2 {
-        line += &format!(
-            " | {} kuyruk {:4} ms {:+5} ppm tepe {:3}%",
+        line += &tf!(" | {} kuyruk {:4} ms {:+5} ppm tepe {:3}%", " | {} queue {:4} ms {:+5} ppm peak {:3}%",
             ["A", "B"][i],
             ctl.queue_ms[i].load(Relaxed),
             ctl.ppm[i].load(Relaxed),

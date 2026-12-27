@@ -26,6 +26,7 @@
 //! has its own delay (`Ctl::le_active`), no classic link check and, on Windows,
 //! a low-latency game audio stream (see `wasapi_out`).
 
+use crate::{t, tf};
 use crate::bluetooth::{self, PairedDevice};
 use crate::default_device::{self, DefaultGuard};
 use crate::engine::{self, Ctl, Queue, Reader};
@@ -65,9 +66,9 @@ pub enum DeviceState {
 impl fmt::Display for DeviceState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DeviceState::Playing => write!(f, "çalıyor"),
-            DeviceState::Missing => write!(f, "bağlı değil"),
-            DeviceState::Error(e) => write!(f, "hata: {e}"),
+            DeviceState::Playing => f.write_str(&tf!("çalıyor", "playing")),
+            DeviceState::Missing => f.write_str(&tf!("bağlı değil", "not connected")),
+            DeviceState::Error(e) => f.write_str(&tf!("hata: {e}", "error: {e}")),
         }
     }
 }
@@ -205,7 +206,7 @@ impl Session {
                 Some(h)
             }
             Err(e) => {
-                initial.sink.state = DeviceState::Error(format!("ses iş parçacığı başlatılamadı: {e}"));
+                initial.sink.state = DeviceState::Error(tf!("ses iş parçacığı başlatılamadı: {e}", "could not start the audio thread: {e}"));
                 *lock(&status) = initial;
                 None
             }
@@ -313,8 +314,8 @@ pub fn find_device(devices: &[(String, Device)], needle: &str) -> Option<(String
 
 /// One-line description of a device's default config, for `--list`.
 pub fn describe(cfg: Result<SupportedStreamConfig, DefaultStreamConfigError>) -> String {
-    cfg.map(|c| format!("{} Hz, {} kanal, {:?}", c.sample_rate().0, c.channels(), c.sample_format()))
-        .unwrap_or_else(|e| format!("biçim okunamadı: {e}"))
+    cfg.map(|c| tf!("{} Hz, {} kanal, {:?}", "{} Hz, {} channels, {:?}", c.sample_rate().0, c.channels(), c.sample_format()))
+        .unwrap_or_else(|e| tf!("biçim okunamadı: {e}", "could not read the format: {e}"))
 }
 
 /// Lists output and input devices as printable lines (name plus default format).
@@ -336,9 +337,9 @@ fn output_config(device: &Device, name: &str) -> Result<StreamConfig> {
 }
 
 fn f32_config(cfg: Result<SupportedStreamConfig, DefaultStreamConfigError>, name: &str) -> Result<StreamConfig> {
-    let cfg = cfg.with_context(|| format!("{name}: biçim okunamadı"))?;
+    let cfg = cfg.with_context(|| tf!("{name}: biçim okunamadı", "{name}: could not read the format"))?;
     if cfg.sample_format() != SampleFormat::F32 {
-        bail!("{name}: desteklenmeyen örnek biçimi {:?}", cfg.sample_format());
+        bail!("{}", tf!("{name}: desteklenmeyen örnek biçimi {:?}", "{name}: unsupported sample format {:?}", cfg.sample_format()));
     }
     Ok(cfg.config())
 }
@@ -356,7 +357,7 @@ fn capture_source(sink: &Device, sink_cfg: &StreamConfig, _needle: &str) -> Resu
 fn capture_source(_sink: &Device, _sink_cfg: &StreamConfig, needle: &str) -> Result<(Device, StreamConfig)> {
     let inputs = input_devices()?;
     let (name, dev) = find_device(&inputs, needle).ok_or_else(|| {
-        anyhow::anyhow!("kaynak (yutak) giriş cihazı bulunamadı: {needle} (BlackHole 2ch kurulu mu? `brew install blackhole-2ch`)")
+        anyhow::anyhow!("{}", tf!("kaynak (yutak) giriş cihazı bulunamadı: {needle} (BlackHole 2ch kurulu mu? `brew install blackhole-2ch`)", "sound source input not found: {needle} (is BlackHole 2ch installed? `brew install blackhole-2ch`)"))
     })?;
     let cfg = f32_config(dev.default_input_config(), &name)?;
     Ok((dev, cfg))
@@ -482,7 +483,7 @@ impl Worker {
             // Enumeration itself failed: keep what runs now and look again later.
             Err(e) => {
                 if self.sink.is_none() {
-                    self.status.sink.state = DeviceState::Error(format!("cihazlar listelenemedi: {e}"));
+                    self.status.sink.state = DeviceState::Error(tf!("cihazlar listelenemedi: {e}", "could not list the devices: {e}"));
                     *lock(&self.shared) = self.status.clone();
                 }
                 return;
@@ -589,10 +590,10 @@ impl Worker {
         // Why this output must not use the resolved device, if anything.
         let conflict = match &resolved_name {
             Some(n) if Some(n.as_str()) == sink_name => {
-                Some("yutak cihaz aynı zamanda çıkış olamaz (ses sonsuz döngüye girer)".to_string())
+                Some(t!("yutak cihaz aynı zamanda çıkış olamaz (ses sonsuz döngüye girer)", "the sound source cannot also be an ear (the sound would loop)").to_string())
             }
             Some(n) if idx == 1 && find_device(devices, &self.needles[0]).is_some_and(|(a, _)| a == *n) => {
-                Some("A ile aynı cihaz seçilmiş".to_string())
+                Some(t!("A ile aynı cihaz seçilmiş", "the same device as A").to_string())
             }
             _ => None,
         };
@@ -621,7 +622,7 @@ impl Worker {
                 (Some(_), _) if link_down => DeviceState::Missing,
                 (Some(_), Some(c)) => DeviceState::Error(c),
                 (Some((name, dev)), None) => match sink_rate {
-                    None => DeviceState::Error("yutak cihaz hazır değil, bekleniyor".into()),
+                    None => DeviceState::Error(t!("yutak cihaz hazır değil, bekleniyor", "waiting for the sound source").into()),
                     Some(rate) => match self.build_output(idx, name, dev, rate, transport) {
                         Ok(slot) => {
                             self.out[idx] = Some(slot);
@@ -843,7 +844,7 @@ impl Worker {
 
     fn mark_internal_error(&mut self, what: &str) {
         self.teardown();
-        let state = DeviceState::Error(format!("iç hata: {what}"));
+        let state = DeviceState::Error(tf!("iç hata: {what}", "internal error: {what}"));
         self.status.sink.state = state.clone();
         self.status.a.state = state.clone();
         self.status.b.state = state;
@@ -863,9 +864,9 @@ impl Worker {
 
 fn sink_missing_text(needle: &str) -> String {
     if cfg!(target_os = "macos") {
-        format!("kaynak (yutak) cihaz bulunamadı: {needle} (BlackHole 2ch kurulu mu? `brew install blackhole-2ch`)")
+        tf!("kaynak (yutak) cihaz bulunamadı: {needle} (BlackHole 2ch kurulu mu? `brew install blackhole-2ch`)", "sound source not found: {needle} (is BlackHole 2ch installed? `brew install blackhole-2ch`)")
     } else {
-        format!("kaynak (yutak) cihaz bulunamadı: {needle}")
+        tf!("kaynak (yutak) cihaz bulunamadı: {needle}", "sound source not found: {needle}")
     }
 }
 
@@ -873,7 +874,7 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| p.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "bilinmeyen".into())
+        .unwrap_or_else(|| t!("bilinmeyen", "unknown").into())
 }
 
 /// Body of the audio thread. COM (Windows) is initialised here, before any cpal

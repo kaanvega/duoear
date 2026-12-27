@@ -9,6 +9,7 @@
 pub mod bluetooth;
 pub mod default_device;
 pub mod engine;
+pub mod i18n;
 pub mod session;
 pub mod settings;
 pub mod transport;
@@ -21,6 +22,7 @@ pub mod wasapi_out;
 pub mod wincom;
 
 pub use engine::Ctl;
+pub use i18n::Language;
 pub use session::{
     list_output_devices, DeviceState, DeviceStatus, Session, SessionConfig, Status,
 };

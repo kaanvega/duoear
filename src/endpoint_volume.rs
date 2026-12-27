@@ -1,6 +1,7 @@
 //! Windows-only access to a render endpoint's master volume and mute
 //! (IAudioEndpointVolume). Must be used on a COM-initialised thread.
 
+use crate::tf;
 use crate::wincom;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::System::Com::CLSCTX_ALL;
@@ -23,10 +24,10 @@ impl EndpointVolume {
     /// Opens the endpoint with this exact friendly name.
     pub fn open(name: &str) -> Result<Self, String> {
         let dev = wincom::find_render_device(name)?
-            .ok_or_else(|| format!("cihaz bulunamadı: {name}"))?;
+            .ok_or_else(|| tf!("cihaz bulunamadı: {name}", "device not found: {name}"))?;
         // SAFETY: activating a documented interface on an MMDevice.
         let vol = unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }
-            .map_err(|e| format!("uç nokta ses denetimi açılamadı: {e}"))?;
+            .map_err(|e| tf!("uç nokta ses denetimi açılamadı: {e}", "could not open the endpoint volume: {e}"))?;
         Ok(Self { vol })
     }
 

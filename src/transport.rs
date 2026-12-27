@@ -8,6 +8,7 @@
 //! The decision is a pure function ([`classify`]) over facts read from Windows.
 //! Other platforms know nothing and report an empty list.
 
+use crate::t;
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -29,9 +30,9 @@ pub enum Transport {
 impl fmt::Display for Transport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Transport::Wired => "Kablolu",
-            Transport::Classic => "Bluetooth (klasik)",
-            Transport::HandsFree => "Bluetooth (eller serbest)",
+            Transport::Wired => t!("Kablolu", "Wired"),
+            Transport::Classic => t!("Bluetooth (klasik)", "Bluetooth (classic)"),
+            Transport::HandsFree => t!("Bluetooth (eller serbest)", "Bluetooth (hands-free)"),
             Transport::LeAudio => "Bluetooth LE Audio",
             Transport::Bluetooth => "Bluetooth",
         })

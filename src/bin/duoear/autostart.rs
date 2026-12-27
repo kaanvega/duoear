@@ -29,7 +29,7 @@ mod imp {
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
     fn exe() -> Result<std::path::PathBuf, String> {
-        std::env::current_exe().map_err(|e| format!("program yolu okunamadı: {e}"))
+        std::env::current_exe().map_err(|e| format!("could not read the program path: {e}"))
     }
 
     pub fn is_enabled_as(name: &str) -> bool {
@@ -52,15 +52,15 @@ mod imp {
                 other => other,
             }
         }
-        .map_err(|e| format!("kayıt defteri açılamadı: {e}"))?;
+        .map_err(|e| format!("could not open the registry: {e}"))?;
         if on {
-            key.set_value(name, &command_for(&exe()?)).map_err(|e| format!("kayıt defterine yazılamadı: {e}"))
+            key.set_value(name, &command_for(&exe()?)).map_err(|e| format!("could not write to the registry: {e}"))
         } else {
             match key.delete_value(name) {
                 Ok(()) => Ok(()),
                 // Already gone is the state we want.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(format!("kayıt defterinden silinemedi: {e}")),
+                Err(e) => Err(format!("could not delete from the registry: {e}")),
             }
         }
     }

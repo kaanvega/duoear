@@ -2,6 +2,7 @@
 //! state, not in the window code, so they work while the window is hidden.
 
 use crate::log;
+use duoear::t;
 use crate::state::Shared;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -15,14 +16,16 @@ pub enum Action {
     Toggle,
 }
 
-/// Every hotkey is Ctrl+Alt+Shift plus one of these keys.
-pub const KEYS: &[(Code, &str, Action, &str)] = &[
-    (Code::ArrowRight, "Sağ ok", Action::Nudge(5), "gecikme +5 ms"),
-    (Code::ArrowLeft, "Sol ok", Action::Nudge(-5), "gecikme -5 ms"),
-    (Code::ArrowUp, "Yukarı ok", Action::Nudge(1), "gecikme +1 ms"),
-    (Code::ArrowDown, "Aşağı ok", Action::Nudge(-1), "gecikme -1 ms"),
-    (Code::KeyT, "T", Action::Tick, "test tıkı aç/kapat"),
-    (Code::KeyD, "D", Action::Toggle, "DuoEar aç/kapat"),
+/// Every hotkey is Ctrl+Alt+Shift plus one of these keys. Key and action are
+/// named in Turkish and in English.
+type Named = (&'static str, &'static str);
+pub const KEYS: &[(Code, Named, Action, Named)] = &[
+    (Code::ArrowRight, ("Sağ ok", "Right"), Action::Nudge(5), ("gecikme +5 ms", "delay +5 ms")),
+    (Code::ArrowLeft, ("Sol ok", "Left"), Action::Nudge(-5), ("gecikme -5 ms", "delay -5 ms")),
+    (Code::ArrowUp, ("Yukarı ok", "Up"), Action::Nudge(1), ("gecikme +1 ms", "delay +1 ms")),
+    (Code::ArrowDown, ("Aşağı ok", "Down"), Action::Nudge(-1), ("gecikme -1 ms", "delay -1 ms")),
+    (Code::KeyT, ("T", "T"), Action::Tick, ("test tıkı aç/kapat", "test tick on/off")),
+    (Code::KeyD, ("D", "D"), Action::Toggle, ("DuoEar aç/kapat", "DuoEar on/off")),
 ];
 
 const PREFIX: &str = "Ctrl+Alt+Shift+";
@@ -30,7 +33,7 @@ const PREFIX: &str = "Ctrl+Alt+Shift+";
 /// One line per hotkey for the tray's shortcut list, e.g.
 /// "Ctrl+Alt+Shift+Sağ ok: gecikme +5 ms".
 pub fn help_lines() -> Vec<String> {
-    KEYS.iter().map(|(_, key, _, what)| format!("{PREFIX}{key}: {what}")).collect()
+    KEYS.iter().map(|(_, key, _, what)| format!("{PREFIX}{}: {}", t!(key.0, key.1), t!(what.0, what.1))).collect()
 }
 
 /// Keeps the registrations alive; dropping it unregisters everything.
@@ -51,7 +54,7 @@ pub fn install(shared: &Arc<Shared>) -> Option<Hotkeys> {
     };
     let mods = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT;
     let mut actions: HashMap<u32, Action> = HashMap::new();
-    for (code, key, action, _) in KEYS {
+    for (code, (_, key), action, _) in KEYS {
         let hotkey = HotKey::new(Some(mods), *code);
         match manager.register(hotkey) {
             Ok(()) => {

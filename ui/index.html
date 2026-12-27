@@ -236,6 +236,10 @@
   .set[hidden] { display: none; }
   .set:hover { background: rgba(236,236,240,.075); }
   .set:focus-visible, .opt:focus-visible { outline-offset: -2px; }
+  .set.lang { cursor: default; } .set.lang:hover { background: none; }
+  .seg { flex: none; display: flex; padding: 3px; border-radius: 15px; background: #131316; box-shadow: inset 0 1px 3px #000; }
+  .seg button { height: 24px; padding: 1px 9px 0; border: 0; border-radius: 12px; background: none; font-size: 12.5px; color: var(--mid); cursor: pointer; transition: background .15s, color .15s; }
+  .seg button:hover { color: #fff; } .seg button.on { background: var(--white); color: #0c0c0e; font-weight: 600; }
   .st { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .st b { font-size: 14px; line-height: 17px; font-weight: 500; }
   .st small { font-size: 12px; line-height: 15px; color: #8d8d96; overflow: hidden; text-overflow: ellipsis; }
@@ -287,10 +291,10 @@
   <div class="top">
     <div class="brand">duoear</div>
     <div class="tr">
-      <div class="swp"><button class="slide on" id="pwr" role="switch" aria-checked="true" aria-label="DuoEar açık"><span id="pwrt">Açık</span><span class="slot"><span class="nub"></span></span></button><span class="setcap" aria-hidden="true">Kurulum</span></div>
+      <div class="swp"><button class="slide on" id="pwr" role="switch" aria-checked="true" aria-label="DuoEar"><span id="pwrt"></span><span class="slot"><span class="nub"></span></span></button><span class="setcap" aria-hidden="true" data-t="Kurulum|Setup"></span></div>
       <div class="wins">
-      <button class="win gear" id="gear" aria-label="Ayarlar" aria-expanded="false" title="Ayarlar"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5.6" stroke-width="2.4"/><path stroke-width="3" d="M12 3.4v1.800M12 18.800v1.800M3.400 12h1.800M18.800 12h1.800M5.920 5.920l1.270 1.270M16.810 16.810l1.270 1.270M5.920 18.080l1.270-1.270M16.810 7.190l1.270-1.270"/></svg></button>
-      <button class="win" id="cls" aria-label="Tepsiye gizle"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9"/></svg></button>
+      <button class="win gear" id="gear" data-a="Ayarlar|Settings" aria-expanded="false"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5.6" stroke-width="2.4"/><path stroke-width="3" d="M12 3.4v1.800M12 18.800v1.800M3.400 12h1.800M18.800 12h1.800M5.920 5.920l1.270 1.270M16.810 16.810l1.270 1.270M5.920 18.080l1.270-1.270M16.810 7.190l1.270-1.270"/></svg></button>
+      <button class="win" id="cls" data-a="Tepsiye gizle|Hide to tray"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9"/></svg></button>
       </div>
     </div>
   </div>
@@ -306,22 +310,23 @@
         <button class="tag R" id="tagR"><span class="tl">R</span><span class="tn" id="tnR"></span><span class="ts" id="tsR"></span></button>
       </div>
       <div class="sv-hdr" id="hdr" aria-live="polite"></div>
-      <div class="sv-list" id="list" role="listbox" aria-label="Çıkış cihazları"></div>
+      <div class="sv-list" id="list" role="listbox" data-a="Çıkış cihazları|Output devices"></div>
     </div>
     <div class="pv" id="pv">
-      <div class="pv-top"><button class="back" id="pback" aria-label="Geri"><svg viewBox="0 0 10 16" width="9" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2L2 8l6 6"/></svg>Ayarlar</button></div>
+      <div class="pv-top"><button class="back" id="pback" data-a="Geri|Back"><svg viewBox="0 0 10 16" width="9" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2L2 8l6 6"/></svg><span data-t="Ayarlar|Settings"></span></button></div>
       <div class="pv-body" id="pvb">
-        <button class="set" id="swAuto" role="switch"><span class="st"><b>Windows ile başlat</b><small>Pencere açmadan tepside bekler</small></span><span class="slot"><span class="nub"></span></span></button>
-        <button class="set" id="swLive" role="switch"><span class="st"><b>Canlı tepsi simgesi</b><small>Sesle birlikte oynar</small></span><span class="slot"><span class="nub"></span></span></button>
-        <button class="set" id="swNotes" role="switch"><span class="st"><b>Tepsi kartları</b><small>Pencere kapalıyken değişiklikleri gösterir</small></span><span class="slot"><span class="nub"></span></span></button>
-        <h2>Gelişmiş</h2>
-        <button class="set" id="swOut" role="switch"><span class="st"><b>Windows çıkışını yönet</b><small id="outNote"></small></span><span class="slot"><span class="nub"></span></span></button>
-        <button class="set" id="srcRow" aria-expanded="false" aria-controls="srcBox"><span class="st"><b>Ses kaynağı</b><small id="srcNow"></small></span><svg class="chev" viewBox="0 0 8 5" width="11" height="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg></button>
-        <div class="srcbox" id="srcBox"><div><p>Windows buraya çalar, DuoEar oradan alır. Dinlemediğin bir çıkış seç.</p><div id="srcList" role="radiogroup" aria-label="Ses kaynağı"></div></div></div>
-        <button class="set" id="swLow" role="switch"><span class="st"><b>LE Audio’da düşük gecikme</b><small>Ses kesilirse kapat</small></span><span class="slot"><span class="nub"></span></span></button>
-        <h2>Kısayollar</h2>
-        <p class="combo"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd> basılıyken, pencere kapalı olsa da</p>
-        <dl class="keysheet"><div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>5 ms</dd></div><div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>1 ms</dd></div><div><dt><kbd>T</kbd></dt><dd>Test tıkı</dd></div><div><dt><kbd>D</kbd></dt><dd>Aç, kapat</dd></div></dl>
+        <button class="set" id="swAuto" role="switch"><span class="st"><b data-t="Windows ile başlat|Start with Windows"></b><small data-t="Pencere açmadan tepside bekler|Waits in the tray without a window"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swLive" role="switch"><span class="st"><b data-t="Canlı tepsi simgesi|Live tray icon"></b><small data-t="Sesle birlikte oynar|Moves with the sound"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="swNotes" role="switch"><span class="st"><b data-t="Tepsi kartları|Tray cards"></b><small data-t="Pencere kapalıyken değişiklikleri gösterir|Show changes while the window is closed"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <div class="set lang"><span class="st"><b data-t="Dil|Language"></b><small data-t="Language|Dil"></small></span><span class="seg" id="seg" role="radiogroup" data-a="Dil|Language"><button data-l="auto" role="radio" data-t="Otomatik|Auto"></button><button data-l="tr" role="radio" lang="tr">Türkçe</button><button data-l="en" role="radio" lang="en">English</button></span></div>
+        <h2 data-t="Gelişmiş|Advanced"></h2>
+        <button class="set" id="swOut" role="switch"><span class="st"><b data-t="Windows çıkışını yönet|Manage the Windows output"></b><small id="outNote"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <button class="set" id="srcRow" aria-expanded="false" aria-controls="srcBox"><span class="st"><b data-t="Ses kaynağı|Sound source"></b><small id="srcNow"></small></span><svg class="chev" viewBox="0 0 8 5" width="11" height="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg></button>
+        <div class="srcbox" id="srcBox"><div><p data-t="Windows buraya çalar, DuoEar oradan alır. Dinlemediğin bir çıkış seç.|Windows plays here and DuoEar picks it up. Choose an output you do not listen to."></p><div id="srcList" role="radiogroup" data-a="Ses kaynağı|Sound source"></div></div></div>
+        <button class="set" id="swLow" role="switch"><span class="st"><b data-t="LE Audio’da düşük gecikme|Low latency for LE Audio"></b><small data-t="Ses kesilirse kapat|Turn off if the sound drops out"></small></span><span class="slot"><span class="nub"></span></span></button>
+        <h2 data-t="Kısayollar|Shortcuts"></h2>
+        <p class="combo"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><span data-t="basılıyken, pencere kapalı olsa da|held down, window open or not"></span></p>
+        <dl class="keysheet"><div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>5 ms</dd></div><div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>1 ms</dd></div><div><dt><kbd>T</kbd></dt><dd data-t="Test tıkı|Test tick"></dd></div><div><dt><kbd>D</kbd></dt><dd data-t="Aç, kapat|On, off"></dd></div></dl>
         <div class="ver" id="ver"></div>
       </div>
     </div>
@@ -338,7 +343,7 @@
     <div class="pad" id="keys"></div>
     <div class="pad" id="skeys"></div>
   </div>
-  <button class="pbar" id="pbar" aria-label="Profil: kurulumu aç">
+  <button class="pbar" id="pbar">
     <span class="c on" id="cL" style="--c: var(--blue)"><i></i><span id="cLt"></span></span>
     <span class="nm"><span class="pn" id="pn">—</span><svg class="chev" viewBox="0 0 8 5" width="9" height="6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg></span>
     <span class="c r on" id="cR" style="--c: var(--orange)"><span id="cRt"></span><i></i></span>
@@ -678,6 +683,7 @@ UI -> host: window.ipc.postMessage(<string>). Plain strings, fields separated by
   set:autostart:<0|1>  settings: start with Windows
   set:output:<0|1>     settings: manage the Windows default output
   set:lowlat:<0|1>     settings: low latency for LE Audio
+  set:language:<auto|tr|en>  settings: the language of the program
   set:live:<0|1>       settings: the tray icon moves with the sound
   set:notes:<0|1>      settings: cards by the tray
   source:<name>    settings: the full name of the output Windows plays into (the name may hold ':')
@@ -711,8 +717,9 @@ state object:
     "error": string|null,
     "profiles": [ { "id": string, "name": string, "left": string|null, "right": string|null } ],
     "profile": string|null,   id of the active profile, null when there is none
-    "settings": { "autostart": bool|null, "live": bool, "notes": bool, "output": bool|null, "lowlat": bool|null (null = not on this platform), "source": string,
+    "settings": { "autostart": bool|null, "live": bool, "notes": bool, "language": "auto"|"tr"|"en", "output": bool|null, "lowlat": bool|null (null = not on this platform), "source": string,
                   "sources": [ { "name": string, "label": string, "on": bool } ], "version": string },
+    "lang": "tr"|"en",       the language to speak now
     "setup": bool }           true = there is no profile yet: the UI opens the setup screen by itself (first launch)
   left / right = the devices in the left / right ear (either may be the Bluetooth one) of the active profile, sink = the output Windows plays into (the audio source).
   "offset" is the delay in effect: LE Audio has its own. "leUnset" = LE Audio plays but its delay was never set, so the classic one is used.
@@ -723,6 +730,9 @@ state object:
 */
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
+// Both languages stand side by side where they are used; `lang` follows the host.
+let lang = 'tr';
+const T = (tr, en) => (lang === 'en' ? en : tr);
 const app = $('app'), knob = $('dial'), grip = $('grip'), rot = $('rot');
 const COL = { gec: '#3bd16f', sol: '#2d8cff', sag: '#ff7a2a', mod: '#ececf0' };
 const RGB = { gec: '59,209,111', sol: '45,140,255', sag: '255,122,42', mod: '236,236,240' };
@@ -737,27 +747,36 @@ const ui = { power: false, bootAt: performance.now(), locked: false, stereo: fal
 
 // ---------- keys ----------
 const svg = (d, w = 1.9, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-const key = (attr, label, title, color, d) => `<div class="k" style="--c: var(--${color})"><i class="pip"></i><span class="well"><button class="rk" ${attr} aria-label="${label}">${svg(d)}</button></span><span class="t">${title}</span></div>`;
+const key = (attr, label, title, color, d) => `<div class="k" style="--c: var(--${color})"><i class="pip"></i><span class="well"><button class="rk" ${attr} data-a="${label}">${svg(d)}</button></span><span class="t" data-t="${title}"></span></div>`;
 const G_L = '<path d="M8.8 5.5v13h7"/>', G_R = '<path d="M8.4 18.5v-13h4.3a3.6 3.6 0 0 1 0 7.2H8.4M12.7 12.7l3.5 5.8"/>';
-$('keys').innerHTML = key('data-m="gec"', 'Gecikme', 'Gecikme', 'green', '<path d="M6 5.5v13M18 5.5v13M9.5 12h5.5M12.6 9.2l2.8 2.8-2.8 2.8"/>')
-  + key('data-m="sol"', 'Sol kulak sesi', 'Sol', 'blue', G_L) + key('data-m="sag"', 'Sağ kulak sesi', 'Sağ', 'orange', G_R)
-  + key('data-m="mod"', 'Kanal', 'Kanal', 'white', '<circle cx="9.3" cy="12" r="5.3"/><circle cx="14.7" cy="12" r="5.3"/>')
-  + key('id="tik"', 'Test tıkı', 'Tık', 'orange', '<circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/><path d="M7.2 6.8a7.3 7.3 0 0 0 0 10.4M16.8 6.8a7.3 7.3 0 0 1 0 10.4"/>')
-  + key('id="lock"', 'Gecikmeyi kilitle', 'Kilit', 'white', '<rect x="6.2" y="10.8" width="11.6" height="8" rx="1.8"/><path d="M9 10.8V8.2a3 3 0 0 1 6 0v2.6"/>');
-$('skeys').innerHTML = key('id="sk-sol" data-s="sol"', 'Sol kulağı göster', 'Sol', 'blue', G_L) + key('id="sk-sag" data-s="sag"', 'Sağ kulağı göster', 'Sağ', 'orange', G_R)
-  + key('id="sk-yeni" data-s="yeni"', 'Yeni profil', 'Yeni', 'white', '<path d="M12 6v12M6 12h12"/>')
-  + key('id="sk-sil" data-s="sil"', 'Profili sil', 'Sil', 'white', '<path d="M6 7.5h12M9.5 7.5V5.5h5v2M8 7.5l.8 11h6.4l.8-11M10.6 11v5M13.4 11v5"/>')
-  + key('id="sk-vazgec" data-s="vazgec"', 'Vazgeç', 'Vazgeç', 'white', '<path d="M7 7l10 10M17 7L7 17"/>')
-  + key('id="sk-kaydet" data-s="kaydet"', 'Kaydet', 'Kaydet', 'green', '<path d="M6 12.5l4 4 8-9"/>');
+$('keys').innerHTML = key('data-m="gec"', 'Gecikme|Delay', 'Gecikme|Delay', 'green', '<path d="M6 5.5v13M18 5.5v13M9.5 12h5.5M12.6 9.2l2.8 2.8-2.8 2.8"/>')
+  + key('data-m="sol"', 'Sol kulak sesi|Left ear volume', 'Sol|Left', 'blue', G_L) + key('data-m="sag"', 'Sağ kulak sesi|Right ear volume', 'Sağ|Right', 'orange', G_R)
+  + key('data-m="mod"', 'Kanal|Channel', 'Kanal|Channel', 'white', '<circle cx="9.3" cy="12" r="5.3"/><circle cx="14.7" cy="12" r="5.3"/>')
+  + key('id="tik"', 'Test tıkı|Test tick', 'Tık|Tick', 'orange', '<circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/><path d="M7.2 6.8a7.3 7.3 0 0 0 0 10.4M16.8 6.8a7.3 7.3 0 0 1 0 10.4"/>')
+  + key('id="lock"', 'Gecikmeyi kilitle|Lock the delay', 'Kilit|Lock', 'white', '<rect x="6.2" y="10.8" width="11.6" height="8" rx="1.8"/><path d="M9 10.8V8.2a3 3 0 0 1 6 0v2.6"/>');
+$('skeys').innerHTML = key('id="sk-sol" data-s="sol"', 'Sol kulağı göster|Show the left ear', 'Sol|Left', 'blue', G_L) + key('id="sk-sag" data-s="sag"', 'Sağ kulağı göster|Show the right ear', 'Sağ|Right', 'orange', G_R)
+  + key('id="sk-yeni" data-s="yeni"', 'Yeni profil|New profile', 'Yeni|New', 'white', '<path d="M12 6v12M6 12h12"/>')
+  + key('id="sk-sil" data-s="sil"', 'Profili sil|Delete the profile', 'Sil|Delete', 'white', '<path d="M6 7.5h12M9.5 7.5V5.5h5v2M8 7.5l.8 11h6.4l.8-11M10.6 11v5M13.4 11v5"/>')
+  + key('id="sk-vazgec" data-s="vazgec"', 'Vazgeç|Cancel', 'Vazgeç|Cancel', 'white', '<path d="M7 7l10 10M17 7L7 17"/>')
+  + key('id="sk-kaydet" data-s="kaydet"', 'Kaydet|Save', 'Kaydet|Save', 'green', '<path d="M6 12.5l4 4 8-9"/>');
 
 // One dial, four parameters. `per` is dial degrees per unit.
 const acc = { v: 0 };
 const MODES = {
-  gec: { label: 'Gecikme', unit: 'milisaniye', min: -500, max: 500, per: 0.6, step: 1, get: () => ui.d, set: (v) => { const n = clamp(Math.round(v), -500, 500); if (n !== ui.d) { ui.d = n; send('offset:' + n); touch('offset'); } }, angle: () => ui.d * 0.6 },
-  sol: { label: 'Sol kulak sesi', unit: 'yüzde', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vl, set: (v) => { const n = Math.round(v); if (n !== ui.vl) { ui.vl = n; send('vol:L:' + n); touch('volL'); } }, angle: () => -135 + ui.vl * 1.35 },
-  sag: { label: 'Sağ kulak sesi', unit: 'yüzde', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vr, set: (v) => { const n = Math.round(v); if (n !== ui.vr) { ui.vr = n; send('vol:R:' + n); touch('volR'); } }, angle: () => -135 + ui.vr * 1.35 },
-  mod: { label: 'Kanal', unit: '', min: 0, max: 1, per: 90, step: 1, get: () => +ui.stereo, set: (v) => { const st = v >= 0.5; if (st !== ui.stereo) { ui.stereo = st; send('stereo:' + +st); touch('stereo'); } }, angle: () => (ui.stereo ? 45 : -45) },
+  gec: { label: 'Gecikme|Delay', unit: 'milisaniye|milliseconds', min: -500, max: 500, per: 0.6, step: 1, get: () => ui.d, set: (v) => { const n = clamp(Math.round(v), -500, 500); if (n !== ui.d) { ui.d = n; send('offset:' + n); touch('offset'); } }, angle: () => ui.d * 0.6 },
+  sol: { label: 'Sol kulak sesi|Left ear volume', unit: 'yüzde|percent', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vl, set: (v) => { const n = Math.round(v); if (n !== ui.vl) { ui.vl = n; send('vol:L:' + n); touch('volL'); } }, angle: () => -135 + ui.vl * 1.35 },
+  sag: { label: 'Sağ kulak sesi|Right ear volume', unit: 'yüzde|percent', min: 0, max: 200, per: 1.35, step: 5, get: () => ui.vr, set: (v) => { const n = Math.round(v); if (n !== ui.vr) { ui.vr = n; send('vol:R:' + n); touch('volR'); } }, angle: () => -135 + ui.vr * 1.35 },
+  mod: { label: 'Kanal|Channel', unit: '', min: 0, max: 1, per: 90, step: 1, get: () => +ui.stereo, set: (v) => { const st = v >= 0.5; if (st !== ui.stereo) { ui.stereo = st; send('stereo:' + +st); touch('stereo'); } }, angle: () => (ui.stereo ? 45 : -45) },
 };
+
+// Fixed text carries both languages: data-t="Türkçe|English" for the content, data-a for the label.
+const both = (s) => { const i = s.indexOf('|'); return i < 0 ? s : T(s.slice(0, i), s.slice(i + 1)); };
+function relabel() {
+  document.documentElement.lang = lang;
+  for (const e of document.querySelectorAll('[data-t]')) e.textContent = both(e.dataset.t);
+  for (const e of document.querySelectorAll('[data-a]')) e.setAttribute('aria-label', both(e.dataset.a));
+  $('gear').title = both($('gear').dataset.a);
+}
 
 // ---------- host link ----------
 const send = (msg) => { if (window.ipc) window.ipc.postMessage(msg); };
@@ -770,9 +789,10 @@ function touch(field) {
 }
 // An ear counts as absent when its device is missing, not selected, or in error. "idle" (off or starting) is normal.
 const isAbs = (e) => e.state === 'missing' || e.state === 'unused' || e.state === 'error';
-const WORD = { missing: 'bağlı değil', unused: 'seçilmedi', error: 'hata verdi' };
+const word = (state) => ({ missing: T('bağlı değil', 'not connected'), unused: T('seçilmedi', 'not set'), error: T('hata verdi', 'has an error') }[state]);
 function apply(s, force) {
   const now = performance.now(), ok = (f) => force || now - (local[f] ?? -1e9) >= 400;   // skip fields the user just changed
+  if (s.lang && s.lang !== lang) { lang = s.lang === 'en' ? 'en' : 'tr'; relabel(); refresh(); pf.key = ''; }
   if (ok('power') && s.power != null) { const p = !!s.power; if (p && !ui.power) ui.bootAt = now; ui.power = p; }
   if (ok('offset') && s.offset != null) ui.d = clamp(Math.round(s.offset), -500, 500);
   if (ok('offset') && s.leUnset != null) ui.leUnset = !!s.leUnset;
@@ -871,18 +891,18 @@ function sync(anim) {
     k.classList.toggle('act', b.dataset.m === ui.mode);
     k.classList.toggle('down', (b.id === 'tik' && ui.tick) || (b.id === 'lock' && ui.locked));
   });
-  const p = $('pwr'); p.classList.toggle('on', ui.power); p.setAttribute('aria-checked', String(ui.power)); $('pwrt').textContent = ui.power ? 'Açık' : 'Kapalı';
-  for (const [k, e, side] of [['L', ui.left, 'Sol'], ['R', ui.right, 'Sağ']]) {
-    const abs = isAbs(e), c = $('c' + k), t = $('c' + k + 't');
+  const p = $('pwr'); p.classList.toggle('on', ui.power); p.setAttribute('aria-checked', String(ui.power)); $('pwrt').textContent = ui.power ? T('Açık', 'On') : T('Kapalı', 'Off');
+  for (const [k, e, side] of [['L', ui.left], ['R', ui.right]]) {
+    const abs = isAbs(e), side = sideOf(k), c = $('c' + k), t = $('c' + k + 't');
     c.classList.toggle('on', !abs); c.classList.toggle('bad', abs);
-    t.textContent = e.state === 'unused' || !e.label ? (abs ? `${side} ${WORD[e.state]}` : side) : e.label;
-    c.title = `${side} kulak: ${e.label || 'cihaz yok'}${abs ? `, ${WORD[e.state]}` : ''}`;
+    t.textContent = e.state === 'unused' || !e.label ? (abs ? `${side} ${word(e.state)}` : side) : e.label;
+    c.title = `${earOf(k)}: ${e.label || T('cihaz yok', 'no device')}${abs ? `, ${word(e.state)}` : ''}`;
   }
   const ap = ui.profiles.find((q) => q.id === ui.profile);
-  $('pn').textContent = ap ? ap.name : 'Kurulum'; $('pbar').setAttribute('aria-label', `Profil: ${ap ? ap.name : 'yok'}. Kurulumu aç`);
+  $('pn').textContent = ap ? ap.name : T('Kurulum', 'Setup'); $('pbar').setAttribute('aria-label', T(`Profil: ${ap ? ap.name : 'yok'}. Kurulumu aç`, `Profile: ${ap ? ap.name : 'none'}. Open setup`));
   renderPrefs();
-  knob.setAttribute('aria-label', m.label); knob.setAttribute('aria-valuemin', m.min); knob.setAttribute('aria-valuemax', m.max); knob.setAttribute('aria-valuenow', m.get());
-  knob.setAttribute('aria-valuetext', ui.mode === 'mod' ? (ui.stereo ? 'Stereo' : 'Mono') : `${m.get()} ${m.unit}`);
+  knob.setAttribute('aria-label', both(m.label)); knob.setAttribute('aria-valuemin', m.min); knob.setAttribute('aria-valuemax', m.max); knob.setAttribute('aria-valuenow', m.get());
+  knob.setAttribute('aria-valuetext', ui.mode === 'mod' ? (ui.stereo ? 'Stereo' : 'Mono') : `${m.get()} ${both(m.unit)}`);
 }
 
 let last = null;
@@ -935,11 +955,13 @@ function parts(n) {
 }
 const devOf = (n) => (ui.devs && ui.devs.find((d) => d.name === n)) || null;
 const nameOf = (n) => { const d = devOf(n); return (d && d.label) || parts(n).main; };
+// Device names come in the language of Windows: I may be the capital of i or of ı.
+const lower = (n) => { const s = String(n ?? ''); return s.toLocaleLowerCase('tr') + '\n' + s.toLowerCase(); };
 const AID = /işitme|hearing|phonak|oticon|resound|signia|widex|starkey|unitron|bernafon|rexton/;
-const isBt = (n) => { const d = devOf(n); return d ? d.bt != null : !!ui.btKnown[n] || AID.test(String(n ?? '').toLocaleLowerCase('tr')); };
+const isBt = (n) => { const d = devOf(n); return d ? d.bt != null : !!ui.btKnown[n] || AID.test(lower(n)); };
 const isOff = (n) => { if (n == null || !ui.devs) return false; const d = devOf(n); return !d || d.bt === false; };   // not in the list, or its Bluetooth link is down
 const emptyEar = (p) => (p.left == null ? 'L' : p.right == null ? 'R' : null);
-const SIDE = { L: 'left', R: 'right' }, EAR_TR = { L: 'Sol', R: 'Sağ' };
+const SIDE = { L: 'left', R: 'right' }, sideOf = (k) => (k === 'L' ? T('Sol', 'Left') : T('Sağ', 'Right')), earOf = (k) => (k === 'L' ? T('Sol kulak', 'Left ear') : T('Sağ kulak', 'Right ear'));
 
 // What a device is, from its name: decides the icon, the wording and the order of the list (things worn on the ear first).
 const KINDS = {
@@ -950,7 +972,7 @@ const KINDS = {
   screen: { rank: 3, icon: '<rect x="3.800" y="5" width="16.400" height="11" rx="1.800"/><path d="M9 19.500h6M12 16v3.500"/>' },
 };
 function kindOf(n) {
-  const s = n.toLocaleLowerCase('tr'), bt = isBt(n);
+  const s = lower(n), bt = isBt(n);
   if (AID.test(s)) return 'aid';
   if (/nvidia|hdmi|displayport|monitör|monitor|high definition audio/.test(s)) return 'screen';
   if (/hoparlör|speaker/.test(s)) return 'speaker';
@@ -959,10 +981,10 @@ function kindOf(n) {
   return 'speaker';
 }
 function describe(r) {
-  if (r.gone) return ['', 'Bağlı değil'];
-  if (r.bt === false) return ['Bluetooth, ', 'bağlı değil'];
+  if (r.gone) return ['', T('Bağlı değil', 'Not connected')];
+  if (r.bt === false) return ['Bluetooth, ', T('bağlı değil', 'not connected')];
   if (r.bt) return [r.le ? 'Bluetooth LE Audio' : 'Bluetooth', ''];
-  return [{ screen: 'Ekran', speaker: 'Hoparlör' }[r.kind] || 'Kablolu', ''];
+  return [r.kind === 'screen' ? T('Ekran', 'Display') : r.kind === 'speaker' ? T('Hoparlör', 'Speaker') : T('Kablolu', 'Wired'), ''];
 }
 
 // ----- profile row -----
@@ -972,7 +994,7 @@ function renderChips() {
     const sel = i === su.sel, ed = sel && su.editing, c = mk(ed ? 'div' : 'button', 'chip' + (sel ? ' sel' : '') + (ed ? ' ed' : ''));
     c.dataset.i = i;
     if (ed) {
-      const inp = mk('input'); inp.type = 'text'; inp.maxLength = NAME_MAX; inp.value = p.name; inp.spellcheck = false; inp.autocomplete = 'off'; inp.setAttribute('aria-label', 'Profil adı');
+      const inp = mk('input'); inp.type = 'text'; inp.maxLength = NAME_MAX; inp.value = p.name; inp.spellcheck = false; inp.autocomplete = 'off'; inp.setAttribute('aria-label', T('Profil adı', 'Profile name'));
       const size = () => inp.style.setProperty('--n', Math.max(4, inp.value.length + 1));
       size(); inp.addEventListener('input', size);
       inp.addEventListener('keydown', (e) => {
@@ -981,7 +1003,7 @@ function renderChips() {
       });
       inp.addEventListener('blur', () => endEdit(true, inp));
       c.appendChild(inp);
-    } else { c.textContent = p.name; if (sel) c.title = 'Adını değiştirmek için tıkla'; }
+    } else { c.textContent = p.name; if (sel) c.title = T('Adını değiştirmek için tıkla', 'Click to rename'); }
     box.appendChild(c);
   });
   const s = box.querySelector('.sel');
@@ -1006,7 +1028,7 @@ function aim() {                                                                
 function selectProfile(i) { if (i === su.sel || !su.draft[i]) return; su.sel = i; aim(); }
 function newProfile() {
   if (su.first || su.draft.length >= MAX_PROFILES) return;
-  let n = su.draft.length + 1, name; do { name = 'Profil ' + n++; } while (su.draft.some((p) => p.name === name));
+  let n = su.draft.length + 1, name; do { name = T('Profil ', 'Profile ') + n++; } while (su.draft.some((p) => p.name === name));
   su.draft.push({ id: null, name, left: null, right: null }); su.sel = su.draft.length - 1;
   aim(); startEdit();
 }
@@ -1026,7 +1048,7 @@ function renderList() {
   const list = $('list'), top = list.scrollTop, p = cur(), now = performance.now();
   su.rows = buildRows(); su.hi = clamp(su.hi, 0, Math.max(0, su.rows.length - 1));
   list.textContent = '';
-  if (!su.rows.length) { list.appendChild(mk('div', 'empty', ui.devs ? 'Ses cihazı bulunamadı' : 'Cihazlar aranıyor…')); return; }
+  if (!su.rows.length) { list.appendChild(mk('div', 'empty', ui.devs ? T('Ses cihazı bulunamadı', 'No sound devices found') : T('Cihazlar aranıyor…', 'Looking for devices…'))); return; }
   su.rows.forEach((r, i) => {
     const inL = p.left === r.name, inR = p.right === r.name, isNew = now - (su.fresh[r.name] ?? -1e9) < 1800;
     const row = mk('div', 'row' + (r.gone ? ' gone' : '') + (inL ? ' inL' : '') + (inR ? ' inR' : '') + (i === su.hi ? ' kb' : '') + (isNew ? ' new' : ''));
@@ -1038,7 +1060,7 @@ function renderList() {
     sub.textContent = plain; if (bad) sub.appendChild(mk('b', '', bad)); t.appendChild(sub);
     for (const [k, on] of [['L', inL], ['R', inR]]) {
       const b = mk('button', 'b' + k + (on ? ' on' : ''), k); b.dataset.ear = k; b.tabIndex = -1; b.setAttribute('aria-pressed', String(on));
-      b.setAttribute('aria-label', `${nameOf(r.name)}: ${EAR_TR[k].toLocaleLowerCase('tr')} kulağa ${on ? 'takılı, çıkar' : 'tak'}`); lr.appendChild(b);
+      b.setAttribute('aria-label', `${nameOf(r.name)}: ${earOf(k)}${on ? T(', çıkar', ', remove') : ''}`); lr.appendChild(b);
     }
     row.append(ic, t, lr); list.appendChild(row);
   });
@@ -1084,11 +1106,11 @@ function setEar(ear) {
 function renderTags() {
   for (const e of ['L', 'R']) {
     const n = cur()[SIDE[e]], tn = $('tn' + e), tag = $('tag' + e);
-    tn.className = 'tn' + (n == null ? ' none' : ''); tn.textContent = n == null ? 'Cihaz yok' : nameOf(n);
-    $('ts' + e).textContent = isOff(n) ? 'Bağlı değil' : '';
+    tn.className = 'tn' + (n == null ? ' none' : ''); tn.textContent = n == null ? T('Cihaz yok', 'No device') : nameOf(n);
+    $('ts' + e).textContent = isOff(n) ? T('Bağlı değil', 'Not connected') : '';
     tag.classList.toggle('act', su.ear === e); tag.classList.toggle('lit', su.ear == null);
     leadY[e] = tag.offsetTop + tag.offsetHeight;
-    tag.setAttribute('aria-label', `${EAR_TR[e]} kulak: ${n == null ? 'cihaz yok' : nameOf(n)}`);
+    tag.setAttribute('aria-label', `${earOf(e)}: ${n == null ? T('cihaz yok', 'no device') : nameOf(n)}`);
   }
 }
 function say(t) {
@@ -1099,9 +1121,9 @@ function renderHeader() {
   const hd = $('hdr'), p = cur(), warn = performance.now() < su.msgUntil;
   hd.classList.toggle('warn', warn);
   hd.textContent = warn ? su.msg
-    : su.guide && !complete(p) ? (su.ear === 'R' ? 'Sağ kulağında ne var?' : 'Sol kulağında ne var?')
-    : su.guide ? 'İki kulak da hazır, kaydedebilirsin'
-    : 'Cihazı kulağa sürükle ya da L, R seç';
+    : su.guide && !complete(p) ? (su.ear === 'R' ? T('Sağ kulağında ne var?', 'What is in your right ear?') : T('Sol kulağında ne var?', 'What is in your left ear?'))
+    : su.guide ? T('İki kulak da hazır, kaydedebilirsin', 'Both ears are set, ready to save')
+    : T('Cihazı kulağa sürükle ya da L, R seç', 'Drag a device to an ear, or press L or R');
 }
 function renderKeys() {
   const ok = complete(cur());
@@ -1123,7 +1145,7 @@ function saveSetup() {
   const p = cur();
   if (!complete(p)) {
     shake($('sk-kaydet')); const e = emptyEar(p), both = p.left == null && p.right == null;
-    su.guide = true; setEar(e); say(both ? 'Önce iki kulağa birer cihaz seç' : `${EAR_TR[e]} kulak boş, bir cihaz seç`);
+    su.guide = true; setEar(e); say(both ? T('Önce iki kulağa birer cihaz seç', 'Choose a device for each ear first') : T(`${earOf(e)} boş, bir cihaz seç`, `${earOf(e)} is empty, choose a device`));
     return;
   }
   send('profile:save:' + JSON.stringify({ profiles: su.draft.map(({ id, name, left, right }) => ({ id, name, left, right })), active: su.sel }));
@@ -1137,7 +1159,7 @@ function openSetup(o = {}) {
   if (su.open) return;
   closePrefs(); su.open = true; su.first = !!o.first; su.editing = false; su.msgUntil = 0; su.fresh = {};
   su.draft = ui.profiles.map((p) => ({ ...p }));
-  if (!su.draft.length) su.draft.push({ id: null, name: 'Profil 1', left: null, right: null });
+  if (!su.draft.length) su.draft.push({ id: null, name: T('Profil 1', 'Profile 1'), left: null, right: null });
   su.sel = Math.max(0, su.draft.findIndex((p) => p.id != null && p.id === ui.profile));
   su.guide = !complete(cur()); su.ear = su.guide ? emptyEar(cur()) : null;
   su.hi = 0; syncHi();
@@ -1241,8 +1263,9 @@ function renderPrefs() {
   $('gear').classList.toggle('alert', !pf.open && ui.power && (lost || ui.err != null));
   if (!pf.open) return;
   for (const [f, id] of SW) { const b = $(id); b.hidden = p[f] == null; b.classList.toggle('on', !!p[f]); b.setAttribute('aria-checked', String(!!p[f])); }
-  const o = $('outNote'); o.textContent = ui.err != null ? 'Ayarlanamadı, çıkışı Windows’tan seç' : 'Açıkken sesi üstlenir, kapatınca geri verir'; o.classList.toggle('warn', ui.err != null);
-  const n = $('srcNow'); n.textContent = lost ? `${p.source || 'Kaynak'} bulunamadı` : p.source || 'Seçilmedi'; n.classList.toggle('warn', lost);
+  for (const s of document.querySelectorAll('#seg button')) { const on = s.dataset.l === (p.language || 'auto'); s.classList.toggle('on', on); s.setAttribute('aria-checked', String(on)); }
+  const o = $('outNote'); o.textContent = ui.err != null ? T('Ayarlanamadı, çıkışı Windows’tan seç', 'Not set, choose the output in Windows') : T('Açıkken sesi üstlenir, kapatınca geri verir', 'Takes over while on, gives it back after'); o.classList.toggle('warn', ui.err != null);
+  const n = $('srcNow'); n.textContent = lost ? T(`${p.source || 'Kaynak'} bulunamadı`, `${p.source || 'Source'} not found`) : p.source || T('Seçilmedi', 'Not set'); n.classList.toggle('warn', lost);
   $('srcRow').setAttribute('aria-expanded', String(pf.src)); $('srcBox').classList.toggle('open', pf.src);
   $('ver').textContent = p.version ? `DuoEar ${p.version}` : 'DuoEar';
   const list = p.sources || [], key = JSON.stringify(list); if (key === pf.key) return; pf.key = key;
@@ -1252,7 +1275,7 @@ function renderPrefs() {
     b.addEventListener('click', () => { if (ui.prefs.sources.some((x) => x.on && x.name === d.name)) return; send('source:' + d.name); for (const x of ui.prefs.sources) x.on = x.name === d.name; ui.prefs.source = d.label || d.name; touch('prefs'); pf.key = ''; renderPrefs(); });
     box.appendChild(b);
   }
-  if (!list.length) box.appendChild(mk('div', 'none', 'Başka çıkış yok'));
+  if (!list.length) box.appendChild(mk('div', 'none', T('Başka çıkış yok', 'No other output')));
 }
 function openPrefs() {
   if (pf.open || su.open) return;
@@ -1268,6 +1291,7 @@ function closePrefs() {
 $('gear').addEventListener('click', () => (pf.open ? closePrefs() : openPrefs()));
 $('pback').addEventListener('click', closePrefs);
 for (const [f, id] of SW) $(id).addEventListener('click', () => { const v = !ui.prefs[f]; ui.prefs[f] = v; send(`set:${f}:${+v}`); touch('prefs'); renderPrefs(); });
+$('seg').addEventListener('click', (e) => { const s = e.target.closest('button'); if (!s) return; ui.prefs.language = s.dataset.l; send('set:language:' + s.dataset.l); touch('prefs'); renderPrefs(); });
 $('srcRow').addEventListener('click', () => { pf.src = !pf.src; renderPrefs(); if (pf.src) setTimeout(() => $('srcBox').scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 260); });
 
 // ---------- the head: one model for both screens ----------
@@ -1493,38 +1517,38 @@ function boot(p) {
   LAP.forEach((k, i) => { og.fillStyle = COL[k]; og.fillRect(17 + i * 25, 90, 22 * clamp(e * 4 - i, 0, 1), 2); });
   og.globalAlpha = 1;
 }
-const SOFT = 'rgba(236,236,240,.72)';
+const SOFT = 'rgba(236,236,240,.72)', waits = (d) => (d === 0 ? T('Bekleme yok', 'No delay') : d > 0 ? T('Sağ kulak bekliyor', 'Right ear waits') : T('Sol kulak bekliyor', 'Left ear waits'));
 // The two lines under the number: what the delay does, or what is wrong.
 function message(now) {
   const lA = isAbs(ui.left), rA = isAbs(ui.right);
-  if (ui.sink.state === 'missing' || ui.sink.state === 'error') return [['Ses kaynağı', 'bulunamadı'], 1];
-  if (ui.err != null) return [['Windows çıkışı', 'ayarlanamadı'], 1];
-  if (lA && rA) return [['İki kulak da', 'bağlı değil'], 1];
-  if (lA || rA) return [[lA ? 'Sol kulak' : 'Sağ kulak', WORD[(lA ? ui.left : ui.right).state]], 1];
-  if (ui.locked) return now - ui.nopeAt < 1100 ? [['Kilitli, açmak için', 'Kilit tuşuna bas'], 2] : [['Kilitli'], 0];
-  if (ui.tick) return [['Tek tık duyana', 'kadar çevir'], 2];
-  if (ui.leUnset) return [['LE Audio bağlandı,', 'gecikmeyi ayarla'], 1];
-  return [ui.d === 0 ? ['Bekleme yok'] : [ui.d > 0 ? 'Sağ kulak bekliyor' : 'Sol kulak bekliyor'], 0];
+  if (ui.sink.state === 'missing' || ui.sink.state === 'error') return [T(['Ses kaynağı', 'bulunamadı'], ['Sound source', 'not found']), 1];
+  if (ui.err != null) return [T(['Windows çıkışı', 'ayarlanamadı'], ['Could not set the', 'Windows output']), 1];
+  if (lA && rA) return [T(['İki kulak da', 'bağlı değil'], ['Neither ear', 'is connected']), 1];
+  if (lA || rA) return [[earOf(lA ? 'L' : 'R'), word((lA ? ui.left : ui.right).state)], 1];
+  if (ui.locked) return now - ui.nopeAt < 1100 ? [T(['Kilitli, açmak için', 'Kilit tuşuna bas'], ['Locked, press', 'Lock to change it']), 2] : [[T('Kilitli', 'Locked')], 0];
+  if (ui.tick) return [T(['Tek tık duyana', 'kadar çevir'], ['Turn until you', 'hear one tick']), 2];
+  if (ui.leUnset) return [T(['LE Audio bağlandı,', 'gecikmeyi ayarla'], ['LE Audio is on,', 'set the delay']), 1];
+  return [[waits(ui.d)], 0];
 }
 function drawOled(now) {
   og.setTransform(2, 0, 0, 2, 0, 0); og.globalAlpha = 1; og.shadowBlur = 0; og.clearRect(0, 0, OW, OH); og.textBaseline = 'alphabetic';
   if (head.t >= 1) return;
-  if (!ui.power) { text('Kapalı', 16, 74, 26, 'rgba(236,236,240,.5)', 'left', 300); text('Ses normal çalıyor', 16, 98, 13, 'rgba(236,236,240,.42)'); return; }
+  if (!ui.power) { text(T('Kapalı', 'Off'), 16, 74, 26, 'rgba(236,236,240,.5)', 'left', 300); text(T('Ses normal çalıyor', 'Sound plays as usual'), 16, 98, 13, 'rgba(236,236,240,.42)'); return; }
   const bt = (now - ui.bootAt) / 1000; if (bt < BOOT) { boot(bt / BOOT); return; }
   const bf = clamp((bt - BOOT) / 0.25, 0, 1), m = ui.mode, d = ui.d, ad = Math.abs(d), lv = Math.min(1.3, ui.vl / 100), rv = Math.min(1.3, ui.vr / 100);
   const lAbs = isAbs(ui.left), rAbs = isAbs(ui.right), live = !lAbs && !rAbs, k = clamp((now - ui.modeAt) / 220, 0, 1), A = bf * k;
   const lock = m === 'gec' && ui.locked, c = lock ? COL.mod : COL[m];
   og.globalAlpha = A; og.save(); og.translate((1 - k) * (1 - k) * -10, 0);
   // title, number, words
-  const tw = text({ gec: 'Gecikme', sol: 'Sol kulak', sag: 'Sağ kulak', mod: 'Kanal' }[m], 16, 28, 14, c, 'left', 600);
+  const tw = text({ gec: T('Gecikme', 'Delay'), sol: earOf('L'), sag: earOf('R'), mod: T('Kanal', 'Channel') }[m], 16, 28, 14, c, 'left', 600);
   if (m !== 'mod') text(m === 'gec' ? 'ms' : '%', 16 + tw + 6, 28, 14, 'rgba(236,236,240,.45)');
   if (lock) padlock(16 + tw + 34, 15, COL.mod);
   if (m === 'mod') { text(ui.stereo ? 'Stereo' : 'Mono', 14, 84, 42, '#f1f1f4', 'left', 300); }
   else { const v = String(m === 'gec' ? d : m === 'sol' ? ui.vl : ui.vr), long = v.length > 3; og.globalAlpha = A * (m === 'gec' && !live ? 0.35 : 1); num(v, 17, long ? 47 : 42, long ? 44 : 52, c, 2.5, 8); og.globalAlpha = A; }
   let lines, tone;
   if (m === 'gec') [lines, tone] = message(now);
-  else if (m === 'mod') [lines, tone] = [ui.stereo ? ['Sol sola, sağ sağa'] : ['Tüm ses iki kulağa'], 0];
-  else { const e = m === 'sol' ? ui.left : ui.right, off = isAbs(e); lines = [e.label || 'Cihaz yok']; tone = 0; if (off) { lines.push(WORD[e.state]); tone = 1; } else if (e.le) lines.push('LE Audio'); }
+  else if (m === 'mod') [lines, tone] = [ui.stereo ? T(['Sol sola, sağ sağa'], ['Left to left,', 'right to right']) : T(['Tüm ses iki kulağa'], ['All sound', 'to both ears']), 0];
+  else { const e = m === 'sol' ? ui.left : ui.right, off = isAbs(e); lines = [e.label || T('Cihaz yok', 'No device')]; tone = 0; if (off) { lines.push(word(e.state)); tone = 1; } else if (e.le) lines.push('LE Audio'); }
   if (tone === 1) og.globalAlpha = A * (0.7 + 0.3 * Math.sin(now / 260));
   lines.forEach((s, i) => { og.font = `400 14px ${FONT}`; let u = s; while (u.length > 2 && og.measureText(u + (u === s ? '' : '…')).width > 142) u = u.slice(0, -1); text(u === s ? s : u.trimEnd() + '…', 16, 118 + i * 17, 14, tone === 1 ? AMBER : tone === 2 ? '#f1f1f4' : SOFT); });
   og.restore(); og.globalAlpha = A;
@@ -1551,7 +1575,7 @@ function frame(now) {
   drawHead(now); schedule();
 }
 document.addEventListener('visibilitychange', () => { refAt = 0; still = false; head.at = performance.now(); schedule(); });
-sync(); schedule();
+relabel(); sync(); schedule();
 window.addEventListener('load', () => { send('ready'); send('devices'); });
 
 // ---------- out of the tray and back ----------
@@ -1575,12 +1599,12 @@ function leave(x, y) { if (pf.open) closePrefs(); fly(app, x, y, true, 190, () =
 // moment, longer under the pointer, and a click opens DuoEar.
 const card = { on: false, ear: null, until: 0, timer: 0, over: false, x: 0, y: 0, dim: false };
 const NOTE = {
-  power: (n) => (n.on ? ['DuoEar açık', 'Ses iki kulağına birden gidiyor'] : ['DuoEar kapalı', 'Ses normal çalıyor']),
-  profile: (n) => [n.name, 'Profil değişti'],
-  lost: (n) => [`${EAR_TR[n.ear]} kulak koptu`, n.label],
-  back: (n) => [`${EAR_TR[n.ear]} kulak bağlandı`, n.label],
-  tick: (n) => (n.on ? ['Test tıkı açık', 'Tek tık duyana kadar ayarla'] : ['Test tıkı kapalı', `Gecikme ${ui.d} ms`]),
-  delay: (n) => [`${n.ms} ms`, n.ms === 0 ? 'Bekleme yok' : n.ms > 0 ? 'Sağ kulak bekliyor' : 'Sol kulak bekliyor'],
+  power: (n) => (n.on ? [T('DuoEar açık', 'DuoEar is on'), T('Ses iki kulağına birden gidiyor', 'Sound goes to both ears')] : [T('DuoEar kapalı', 'DuoEar is off'), T('Ses normal çalıyor', 'Sound plays as usual')]),
+  profile: (n) => [n.name, T('Profil değişti', 'Profile changed')],
+  lost: (n) => [T(`${earOf(n.ear)} koptu`, `${earOf(n.ear)} disconnected`), n.label],
+  back: (n) => [T(`${earOf(n.ear)} bağlandı`, `${earOf(n.ear)} connected`), n.label],
+  tick: (n) => (n.on ? [T('Test tıkı açık', 'Test tick is on'), T('Tek tık duyana kadar ayarla', 'Adjust until you hear one tick')] : [T('Test tıkı kapalı', 'Test tick is off'), `${T('Gecikme', 'Delay')} ${ui.d} ms`]),
+  delay: (n) => [`${n.ms} ms`, waits(n.ms)],
 };
 function note(n, x, y) {
   const f = NOTE[n && n.kind]; if (!f) { send('note:done'); return; }
@@ -1625,7 +1649,7 @@ if (!window.ipc) {
   const fake = {
     power: q.get('power') !== '0', busy: false, offset: first ? 0 : offset, volL: 100, volR: 100,
     stereo: q.get('stereo') === '1', tick: q.get('tick') === '1' && q.get('power') !== '0', locked: q.get('locked') === '1',
-    devs: DEV.map((d) => ({ ...d })), watching: false, prefs: { autostart: true, live: true, notes: true, output: true, lowlat: true, version: '0.1.0', sources: [{ name: SINK.name, label: SINK.label, on: true }, { name: 'Monitör (HDMI)', label: 'Monitör', on: false }, { name: 'Hoparlör (USB Audio)', label: 'USB Audio', on: false }] },   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
+    devs: DEV.map((d) => ({ ...d })), watching: false, prefs: { language: q.get('lang') || 'tr', autostart: true, live: true, notes: true, output: true, lowlat: true, version: '0.1.0', sources: [{ name: SINK.name, label: SINK.label, on: true }, { name: 'Monitör (HDMI)', label: 'Monitör', on: false }, { name: 'Hoparlör (USB Audio)', label: 'USB Audio', on: false }] },   // watching: the UI asked for the device list (`devices`) and has not sent `devices:off`
     profiles: first ? [] : [
       { id: 'p1', name: 'Ev', left: DEV[0].name, right: DEV[1].name, offset, volL: 100, volR: 100, stereo: false },
       { id: 'p2', name: 'Salon', left: DEV[0].name, right: DEV[2].name, offset: 40, volL: 100, volR: 100, stereo: false },
@@ -1647,7 +1671,7 @@ if (!window.ipc) {
       power: fake.power, busy: false, offset: fake.offset, leUnset: q.get('le') === 'unset', volL: fake.volL, volR: fake.volR, stereo: fake.stereo, tick: fake.tick, locked: fake.locked,
       left: Object.assign(earOf(ap && ap.left), fake.ov.left), right: Object.assign(earOf(ap && ap.right), fake.ov.right), sink: Object.assign({ ...SINK }, fake.ov.sink),
       error: fake.error, profiles: fake.profiles.map(({ id, name, left, right }) => ({ id, name, left, right })), profile: fake.profile, setup: fake.profiles.length === 0,
-      settings: { ...fake.prefs, source: (fake.prefs.sources.find((x) => x.on) || { label: 'Realtek Digital Output' }).label, sources: fake.prefs.sources.map((x) => ({ ...x })) },
+      lang: fake.prefs.language === 'en' ? 'en' : 'tr', settings: { ...fake.prefs, source: (fake.prefs.sources.find((x) => x.on) || { label: 'Realtek Digital Output' }).label, sources: fake.prefs.sources.map((x) => ({ ...x })) },
     };
   };
   const pushFake = () => setTimeout(() => window.duoear.state(snapshot()), 30);
@@ -1678,7 +1702,7 @@ if (!window.ipc) {
     else if (c === 'power') { fake.power = a === '1'; if (!fake.power) fake.tick = false; }
     else if (c === 'tick') fake.tick = a === '1' && fake.power;
     else if (c === 'lock') fake.locked = a === '1';
-      else if (c === 'set') fake.prefs[a] = m.endsWith(':1');
+      else if (c === 'set') fake.prefs[a] = a === 'language' ? m.slice(13) : m.endsWith(':1');
       else if (c === 'source') fake.prefs.sources = fake.prefs.sources.map((x) => ({ ...x, on: x.name === m.slice(7) }));
     else if (c !== 'ready') return;
     pushFake();

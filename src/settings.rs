@@ -13,7 +13,9 @@
 //! nothing about profiles (it ignores the unknown keys) still reads a working
 //! configuration.
 
+use crate::tf;
 use crate::engine::Ctl;
+use crate::i18n::Language;
 use crate::{DEFAULT_A, DEFAULT_B, DEFAULT_SRC};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
@@ -25,7 +27,7 @@ pub const MAX_PROFILE_NAME: usize = 24;
 
 /// The name a profile gets when it has none; `n` counts from 1.
 pub fn default_profile_name(n: usize) -> String {
-    format!("Profil {n}")
+    tf!("Profil {n}", "Profile {n}")
 }
 
 /// A device pair with the calibration that belongs to it (the delay depends on
@@ -86,6 +88,8 @@ pub struct Settings {
     /// Tray GUI: a small card appears by the tray when something changes while
     /// the window is closed.
     pub tray_notes: bool,
+    /// The language of the program's text.
+    pub language: Language,
     /// Tray GUI: the session was switched on when the program last ran, so it
     /// starts on again. The console front end ignores it but keeps it.
     pub enabled: bool,
@@ -113,6 +117,7 @@ impl Default for Settings {
             le_low_latency: true,
             tray_live: true,
             tray_notes: true,
+            language: Language::Auto,
             enabled: true,
             locked: false,
             profiles: Vec::new(),
@@ -343,6 +348,7 @@ impl Settings {
                 "le_low_latency" => s.le_low_latency = value.parse().unwrap_or(s.le_low_latency),
                 "tray_live" => s.tray_live = value.parse().unwrap_or(s.tray_live),
                 "tray_notes" => s.tray_notes = value.parse().unwrap_or(s.tray_notes),
+                "language" => s.language = Language::from_code(value).unwrap_or(s.language),
                 "enabled" => s.enabled = value.parse().unwrap_or(s.enabled),
                 "locked" => s.locked = value.parse().unwrap_or(s.locked),
                 _ => {}
@@ -366,7 +372,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         let mut text = format!(
-            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nle_low_latency={}\ntray_live={}\ntray_notes={}\nenabled={}\nlocked={}\n",
+            "offset_ms={}\nmono={}\nvol_a={}\nvol_b={}\ndevice_src={}\ndevice_a={}\ndevice_b={}\nmanage_default_device={}\nle_low_latency={}\ntray_live={}\ntray_notes={}\nlanguage={}\nenabled={}\nlocked={}\n",
             self.offset_ms,
             self.mono,
             self.vol[0],
@@ -378,6 +384,7 @@ impl Settings {
             self.le_low_latency,
             self.tray_live,
             self.tray_notes,
+            self.language.code(),
             self.enabled,
             self.locked,
         );
@@ -482,6 +489,7 @@ mod tests {
             le_low_latency: false,
             tray_live: false,
             tray_notes: false,
+            language: Language::English,
             offset_le_ms: Some(-25),
             enabled: false,
             locked: true,

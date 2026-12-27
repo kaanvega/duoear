@@ -247,7 +247,10 @@ fn webview_missing_message() {
         unsafe {
             MessageBoxW(
                 HWND::default(),
-                w!("DuoEar'ın çalışması için Microsoft Edge WebView2 Runtime gerekiyor. Lütfen yükleyip DuoEar'ı yeniden başlatın."),
+                duoear::t!(
+                    w!("DuoEar'ın çalışması için Microsoft Edge WebView2 Runtime gerekiyor. Lütfen yükleyip DuoEar'ı yeniden başlatın."),
+                    w!("DuoEar needs the Microsoft Edge WebView2 Runtime. Please install it and start DuoEar again.")
+                ),
                 w!("DuoEar"),
                 MB_OK | MB_ICONERROR,
             );
@@ -289,6 +292,7 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::LeLowLatency(on) => shared.set_le_low_latency(on),
         Command::TrayLive(on) => shared.set_tray_live(on),
         Command::TrayNotes(on) => shared.set_tray_notes(on),
+        Command::Language(language) => shared.set_language(language),
         Command::Source(name) => shared.choose_device(Role::Sink, name),
         Command::WinDrag => {
             let _ = window.drag_window();
@@ -553,6 +557,7 @@ impl App {
         self.running = status.is_some();
         self.push_devices(devices.as_deref(), &paired, &transports, &settings.src);
         if let Some(tray) = &mut self.tray {
+            tray.follow_language(&self.shared);
             tray.sync(&TrayView {
                 enabled: settings.enabled,
                 tick,
@@ -585,6 +590,7 @@ impl App {
         if self.ui_ready {
             let mut state = model::state_json(&settings, busy, tick, status.as_ref(), devices.as_deref());
             state["settings"] = model::settings_json(&settings, autostart::SUPPORTED.then_some(autostart), devices.as_deref());
+            state["lang"] = if duoear::i18n::english() { "en" } else { "tr" }.into();
             let text = state.to_string();
             if self.force_push || self.last_state.as_deref() != Some(text.as_str()) {
                 self.eval(&format!("window.duoear&&window.duoear.state({text})"));

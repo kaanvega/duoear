@@ -7,6 +7,7 @@
 //! stream category. That `AudioCategory_GameMedia` is the category that selects
 //! the latter is our inference, not something Microsoft documents.
 
+use crate::{t, tf};
 use crate::wincom::{self, ComGuard};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -48,7 +49,7 @@ impl Event {
         // SAFETY: an unnamed auto-reset event with default security.
         unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
             .map(Event)
-            .map_err(|e| format!("olay oluşturulamadı: {e}"))
+            .map_err(|e| tf!("olay oluşturulamadı: {e}", "could not create an event: {e}"))
     }
 }
 
@@ -83,7 +84,7 @@ impl MixFormat {
         };
         let (rate, channels, bits) = (format.nSamplesPerSec, format.nChannels, format.wBitsPerSample);
         if !float || bits != 32 || channels == 0 || rate == 0 {
-            return Err(format!("desteklenmeyen örnek biçimi ({bits} bit)"));
+            return Err(tf!("desteklenmeyen örnek biçimi ({bits} bit)", "unsupported sample format ({bits} bit)"));
         }
         Ok((rate, channels as usize))
     }
@@ -121,7 +122,7 @@ impl Drop for ProAudio {
 /// must happen before it is initialised.
 fn game_client(dev: &IMMDevice) -> Result<IAudioClient2, String> {
     // SAFETY: activating a documented interface on an MMDevice.
-    let client: IAudioClient2 = unsafe { dev.Activate(CLSCTX_ALL, None) }.map_err(|e| format!("ses istemcisi açılamadı: {e}"))?;
+    let client: IAudioClient2 = unsafe { dev.Activate(CLSCTX_ALL, None) }.map_err(|e| tf!("ses istemcisi açılamadı: {e}", "could not open the audio client: {e}"))?;
     let properties = AudioClientProperties {
         cbSize: std::mem::size_of::<AudioClientProperties>() as u32,
         bIsOffload: BOOL(0),
@@ -129,7 +130,7 @@ fn game_client(dev: &IMMDevice) -> Result<IAudioClient2, String> {
         Options: AUDCLNT_STREAMOPTIONS_NONE,
     };
     // SAFETY: `properties` is fully initialised with its correct size.
-    unsafe { client.SetClientProperties(&properties) }.map_err(|e| format!("akış kategorisi ayarlanamadı: {e}"))?;
+    unsafe { client.SetClientProperties(&properties) }.map_err(|e| tf!("akış kategorisi ayarlanamadı: {e}", "could not set the stream category: {e}"))?;
     Ok(client)
 }
 
@@ -159,10 +160,10 @@ struct Stream {
 
 impl Stream {
     fn open(name: &str) -> Result<Self, String> {
-        let dev = wincom::find_render_device(name)?.ok_or_else(|| format!("cihaz bulunamadı: {name}"))?;
+        let dev = wincom::find_render_device(name)?.ok_or_else(|| tf!("cihaz bulunamadı: {name}", "device not found: {name}"))?;
         let mut client = game_client(&dev)?;
         // SAFETY: the client is live; the result is owned by `MixFormat`.
-        let format = MixFormat(unsafe { client.GetMixFormat() }.map_err(|e| format!("biçim okunamadı: {e}"))?);
+        let format = MixFormat(unsafe { client.GetMixFormat() }.map_err(|e| tf!("biçim okunamadı: {e}", "could not read the format: {e}"))?);
         let (rate, channels) = format.float_layout()?;
         let period_us = match init_small_period(&client, format.0) {
             Ok(frames) => (frames as u64 * 1_000_000 / rate as u64) as u32,
@@ -175,19 +176,19 @@ impl Stream {
                 unsafe {
                     client
                         .Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, 0, format.0, None)
-                        .map_err(|e| format!("akış açılamadı: {e}"))?;
+                        .map_err(|e| tf!("akış açılamadı: {e}", "could not open the stream: {e}"))?;
                     let _ = client.GetDevicePeriod(Some(&mut hns), None);
                 }
                 (hns.max(0) / 10) as u32
             }
         };
         let ready = Event::new()?;
-        let client: IAudioClient = client.cast().map_err(|e| format!("ses istemcisi açılamadı: {e}"))?;
+        let client: IAudioClient = client.cast().map_err(|e| tf!("ses istemcisi açılamadı: {e}", "could not open the audio client: {e}"))?;
         // SAFETY: calls on an initialised event-driven client; the event outlives it.
         let (frames, render) = unsafe {
-            client.SetEventHandle(ready.0).map_err(|e| format!("olay bağlanamadı: {e}"))?;
-            let frames = client.GetBufferSize().map_err(|e| format!("arabellek boyu okunamadı: {e}"))?;
-            let render: IAudioRenderClient = client.GetService().map_err(|e| format!("çalma hizmeti alınamadı: {e}"))?;
+            client.SetEventHandle(ready.0).map_err(|e| tf!("olay bağlanamadı: {e}", "could not attach the event: {e}"))?;
+            let frames = client.GetBufferSize().map_err(|e| tf!("arabellek boyu okunamadı: {e}", "could not read the buffer size: {e}"))?;
+            let render: IAudioRenderClient = client.GetService().map_err(|e| tf!("çalma hizmeti alınamadı: {e}", "could not get the render service: {e}"))?;
             (frames, render)
         };
         Ok(Self { render, client, ready, frames, channels, rate, period_us })
@@ -195,7 +196,7 @@ impl Stream {
 
     /// Starts with a buffer of silence and feeds the device until `stop` is set.
     fn run(&self, stop: &Event, fill: &mut dyn FnMut(&mut [f32])) -> Result<(), String> {
-        let gone = |e: windows::core::Error| format!("akış koptu: {e}");
+        let gone = |e: windows::core::Error| tf!("akış koptu: {e}", "the stream broke off: {e}");
         // SAFETY: the whole buffer of a stream that has not started is free.
         unsafe {
             self.render.GetBuffer(self.frames).map_err(gone)?;
@@ -210,7 +211,7 @@ impl Stream {
                 return Ok(());
             }
             if wait != WAIT_TIMEOUT && wait.0 != WAIT_OBJECT_0.0 + 1 {
-                return Err("akış beklenirken hata".into());
+                return Err(t!("akış beklenirken hata", "error while waiting for the stream").into());
             }
             // Also how a lost device shows up when the events stop coming.
             // SAFETY: getter on a started client.
@@ -267,7 +268,7 @@ impl GameStream {
         let handle = std::thread::Builder::new()
             .name("duoear-wasapi".into())
             .spawn(move || stream_thread(&name, &thread_stop, make_fill, on_error, ready_tx, done_tx))
-            .map_err(|e| format!("ses iş parçacığı başlatılamadı: {e}"))?;
+            .map_err(|e| tf!("ses iş parçacığı başlatılamadı: {e}", "could not start the audio thread: {e}"))?;
         let mut stream = GameStream { stop, done, handle: Some(handle), period_us: 0 };
         match ready_rx.recv_timeout(START_TIMEOUT) {
             Ok(Ok(period_us)) => {
@@ -276,7 +277,7 @@ impl GameStream {
             }
             // Dropping `stream` tells a thread that is still busy to stop.
             Ok(Err(e)) => Err(e),
-            Err(_) => Err("akış zamanında başlamadı".into()),
+            Err(_) => Err(t!("akış zamanında başlamadı", "the stream did not start in time").into()),
         }
     }
 
@@ -339,7 +340,7 @@ fn stream_thread<M, F, E>(
     if !started {
         let e = match result {
             Ok(Err(e)) => e,
-            _ => "akış başlamadan durdu".into(),
+            _ => t!("akış başlamadan durdu", "the stream stopped before it started").into(),
         };
         let _ = ready.send(Err(e));
     } else if failed {

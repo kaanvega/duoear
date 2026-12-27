@@ -92,6 +92,7 @@ Console keys: `Left/Right` ±5 ms, `Down/Up` ±1 ms, `T` tick, `M` mono/stereo, 
 | `manage_default_device`, `enabled`, `locked` | Default output handling, on/off, delay lock |
 | `le_low_latency` | Low latency stream for LE Audio outputs |
 | `tray_live`, `tray_notes` | Moving tray icon, cards by the tray |
+| `language` | `auto` (the language of Windows), `en` or `tr` |
 | `active_profile`, `profile.<id>.*` | Saved profiles, at most eight |
 
 ## macOS
@@ -116,4 +117,6 @@ cargo build --release
 - **Windows, GNU toolchain:** MinGW's `dlltool` must be on `PATH` (winget: `BrechtSanders.WinLibs.POSIX.UCRT`), and `WebView2Loader.dll` must stay next to the exe. The build script copies it there.
 - **macOS:** a normal Rust installation is enough.
 
-The code is a library (`duoear`, entry point `duoear::Session`) with two front ends: the tray app in `src/bin/duoear` and the console in `src/bin/duoear-cli.rs`. The window is one HTML file, `ui/index.html`. Open it in a browser to see it with made-up data.
+The code is a library (`duoear`, entry point `duoear::Session`) with two front ends: the tray app in `src/bin/duoear` and the console in `src/bin/duoear-cli.rs`. The window is one HTML file, `ui/index.html`. Open it in a browser to see it with made-up data, in English with `?lang=en`.
+
+Every text stands in the code in both languages, side by side: `t!("Kapalı", "Off")` in Rust, `T('Kapalı', 'Off')` in the page.

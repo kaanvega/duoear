@@ -10,7 +10,7 @@ use crate::autostart;
 use crate::log;
 use crate::model::{self, Role};
 use duoear::bluetooth::PairedDevice;
-use duoear::{Session, SessionConfig, Settings, Status, Transport};
+use duoear::{Language, Session, SessionConfig, Settings, Status, Transport};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -540,6 +540,18 @@ impl Shared {
         c.settings.tray_live = on;
         c.mark_dirty();
         drop(c);
+        self.repaint();
+    }
+
+    /// Changes the language of everything; the pump then relabels the tray menu
+    /// and tells the page.
+    pub fn set_language(&self, language: Language) {
+        language.apply();
+        let mut c = self.lock();
+        c.settings.language = language;
+        c.mark_dirty();
+        drop(c);
+        log::event(&format!("language: {}", language.code()));
         self.repaint();
     }
 

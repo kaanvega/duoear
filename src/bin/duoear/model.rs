@@ -4,6 +4,7 @@
 use duoear::bluetooth::{link_state, PairedDevice};
 use duoear::transport::{transport_of, uses_classic_link};
 use duoear::settings::{default_profile_name, MAX_PROFILES, MAX_PROFILE_NAME};
+use duoear::{t, tf, Language};
 use duoear::{DeviceState, DeviceStatus, Profile, Settings, Status, Transport};
 use serde_json::{json, Value};
 
@@ -35,9 +36,9 @@ pub fn offset_text(ms: i32) -> String {
 /// Tray tooltip, e.g. "DuoEar: açık, 180 ms".
 pub fn tooltip(enabled: bool, offset_ms: i32) -> String {
     if enabled {
-        format!("DuoEar: açık, {}", offset_text(offset_ms))
+        tf!("DuoEar: açık, {}", "DuoEar: on, {}", offset_text(offset_ms))
     } else {
-        "DuoEar: kapalı".to_string()
+        t!("DuoEar: kapalı", "DuoEar: off").to_string()
     }
 }
 
@@ -92,6 +93,7 @@ pub enum Command {
     LeLowLatency(bool),
     TrayLive(bool),
     TrayNotes(bool),
+    Language(Language),
     /// The settings screen: the full name of the output Windows plays into.
     Source(String),
     WinDrag,
@@ -147,6 +149,7 @@ pub fn parse_command(msg: &str) -> Option<Command> {
         ["set", "output", v] => Some(Command::ManageDefault(parse_flag(v)?)),
         ["set", "lowlat", v] => Some(Command::LeLowLatency(parse_flag(v)?)),
         ["set", "live", v] => Some(Command::TrayLive(parse_flag(v)?)),
+        ["set", "language", v] => Some(Command::Language(Language::from_code(v)?)),
         ["set", "notes", v] => Some(Command::TrayNotes(parse_flag(v)?)),
         ["win", "drag"] => Some(Command::WinDrag),
         ["win", "close"] => Some(Command::WinClose),
@@ -366,6 +369,7 @@ pub fn settings_json(settings: &Settings, autostart: Option<bool>, devices: Opti
         "lowlat": cfg!(windows).then_some(settings.le_low_latency),
         "live": settings.tray_live,
         "notes": settings.tray_notes,
+        "language": settings.language.code(),
         "source": short_label(&settings.src),
         "sources": sources,
         "version": env!("CARGO_PKG_VERSION"),
@@ -608,9 +612,9 @@ impl Role {
     /// Submenu title.
     pub fn title(self) -> &'static str {
         match self {
-            Role::Right => "Sağ kulak (kablolu)",
-            Role::Left => "Sol kulak (işitme cihazı)",
-            Role::Sink => "Ses kaynağı (yutak)",
+            Role::Right => t!("Sağ kulak (kablolu)", "Right ear (wired)"),
+            Role::Left => t!("Sol kulak (işitme cihazı)", "Left ear (hearing aid)"),
+            Role::Sink => t!("Ses kaynağı (yutak)", "Sound source"),
         }
     }
 
@@ -643,7 +647,9 @@ pub fn device_id(role: Role, name: &str) -> String {
 }
 
 /// Label of the "no device" choice.
-pub const NONE_LABEL: &str = "(yok)";
+pub fn none_label() -> &'static str {
+    t!("(yok)", "(none)")
+}
 
 /// The check items for one role's submenu: "(yok)" first when `offer_none`
 /// (checked while `needle` is empty), then one item per device, checked when
@@ -652,7 +658,7 @@ pub fn device_entries(role: Role, devices: &[String], needle: &str, offer_none: 
     let mut entries = Vec::with_capacity(devices.len() + 1);
     if offer_none {
         entries.push(DeviceEntry {
-            label: NONE_LABEL.to_string(),
+            label: none_label().to_string(),
             id: device_id(role, ""),
             checked: needle.trim().is_empty(),
         });
@@ -894,6 +900,8 @@ mod tests {
         assert_eq!(parse_command("set:lowlat:1"), Some(Command::LeLowLatency(true)));
         assert_eq!(parse_command("set:live:0"), Some(Command::TrayLive(false)));
         assert_eq!(parse_command("set:notes:1"), Some(Command::TrayNotes(true)));
+        assert_eq!(parse_command("set:language:en"), Some(Command::Language(Language::English)));
+        assert_eq!(parse_command("set:language:de"), None);
         assert_eq!(parse_command("win:gone"), Some(Command::WinGone));
         assert_eq!((parse_command("note:done"), parse_command("note:open")), (Some(Command::NoteDone), Some(Command::NoteOpen)));
         assert_eq!(parse_command("source:Hoparlör (A: B)"), Some(Command::Source("Hoparlör (A: B)".into())));

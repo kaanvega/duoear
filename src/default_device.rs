@@ -100,10 +100,11 @@ fn state_path() -> Option<std::path::PathBuf> {
 #[cfg(windows)]
 /// Writes the state file durably and atomically (it is what saves the user's sound after a crash).
 fn write_state(r: &Remembered) -> Result<(), String> {
+    use crate::{t, tf};
     use std::io::Write;
-    let p = state_path().ok_or("ayar klasörü bulunamadı")?;
+    let p = state_path().ok_or(t!("ayar klasörü bulunamadı", "settings folder not found"))?;
     if let Some(dir) = p.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("ayar klasörü açılamadı: {e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| tf!("ayar klasörü açılamadı: {e}", "could not open the settings folder: {e}"))?;
     }
     let tmp = p.with_extension("txt.tmp");
     let res = (|| -> Result<(), String> {
@@ -150,6 +151,7 @@ pub use stub::{default_outputs, DefaultGuard, SUPPORTED};
 
 #[cfg(windows)]
 mod imp {
+    use crate::{t, tf};
     use super::*;
     use crate::wincom::{self, ComGuard};
     use std::ffi::c_void;
@@ -182,13 +184,13 @@ mod imp {
         // headers, and the wide string outlives the call.
         unsafe {
             let unk: IUnknown = CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)
-                .map_err(|e| format!("IPolicyConfig oluşturulamadı: {e}"))?;
+                .map_err(|e| tf!("IPolicyConfig oluşturulamadı: {e}", "could not create IPolicyConfig: {e}"))?;
             let mut raw: *mut c_void = std::ptr::null_mut();
             unk.query(&IID_IPOLICY_CONFIG, &mut raw)
                 .ok()
-                .map_err(|e| format!("IPolicyConfig arayüzü alınamadı: {e}"))?;
+                .map_err(|e| tf!("IPolicyConfig arayüzü alınamadı: {e}", "could not get the IPolicyConfig interface: {e}"))?;
             if raw.is_null() {
-                return Err("IPolicyConfig arayüzü boş döndü".into());
+                return Err(t!("IPolicyConfig arayüzü boş döndü", "the IPolicyConfig interface came back empty").into());
             }
             // Takes ownership of the reference QueryInterface added; released on drop.
             let policy = IUnknown::from_raw(raw);
@@ -197,7 +199,7 @@ mod imp {
             let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
             ((*vtbl).set_default_endpoint)(this, PCWSTR(wide.as_ptr()), role)
                 .ok()
-                .map_err(|e| format!("varsayılan cihaz ayarlanamadı: {e}"))
+                .map_err(|e| tf!("varsayılan cihaz ayarlanamadı: {e}", "could not set the default device: {e}"))
         }
     }
 
@@ -237,7 +239,7 @@ mod imp {
         pub fn engage(sink_name: &str) -> Result<Self, String> {
             let _com = ComGuard::new();
             let dev = wincom::find_render_device(sink_name)?
-                .ok_or_else(|| format!("yutak cihaz bulunamadı: {sink_name}"))?;
+                .ok_or_else(|| tf!("yutak cihaz bulunamadı: {sink_name}", "sound source not found: {sink_name}"))?;
             let sink_id = wincom::device_id(&dev)?;
 
             // A record is only trusted for a device that still exists.

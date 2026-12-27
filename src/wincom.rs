@@ -1,6 +1,7 @@
 //! Windows-only COM helpers shared by the default-device and endpoint-volume
 //! code. Everything here is a thin wrapper over MMDevice API calls.
 
+use crate::{t, tf};
 use windows::core::PWSTR;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
@@ -52,14 +53,14 @@ impl Drop for ComGuard {
 pub fn enumerator() -> Result<IMMDeviceEnumerator, String> {
     // SAFETY: standard COM activation of the system device enumerator.
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
-        .map_err(|e| format!("MMDeviceEnumerator açılamadı: {e}"))
+        .map_err(|e| tf!("MMDeviceEnumerator açılamadı: {e}", "could not open MMDeviceEnumerator: {e}"))
 }
 
 pub fn device_id(dev: &IMMDevice) -> Result<String, String> {
     // SAFETY: GetId returns a CoTaskMem string we own and must free.
     unsafe {
-        let id: PWSTR = dev.GetId().map_err(|e| format!("uç nokta kimliği okunamadı: {e}"))?;
-        let s = id.to_string().map_err(|e| format!("uç nokta kimliği geçersiz: {e}"));
+        let id: PWSTR = dev.GetId().map_err(|e| tf!("uç nokta kimliği okunamadı: {e}", "could not read the endpoint id: {e}"))?;
+        let s = id.to_string().map_err(|e| tf!("uç nokta kimliği geçersiz: {e}", "invalid endpoint id: {e}"));
         CoTaskMemFree(Some(id.0 as *const _));
         s
     }
@@ -71,19 +72,19 @@ pub fn friendly_name(dev: &IMMDevice) -> Result<String, String> {
     unsafe {
         let store = dev
             .OpenPropertyStore(STGM_READ)
-            .map_err(|e| format!("özellik deposu açılamadı: {e}"))?;
+            .map_err(|e| tf!("özellik deposu açılamadı: {e}", "could not open the property store: {e}"))?;
         let mut value = store
             .GetValue(&DEVPKEY_Device_FriendlyName as *const _ as *const _)
-            .map_err(|e| format!("cihaz adı okunamadı: {e}"))?;
+            .map_err(|e| tf!("cihaz adı okunamadı: {e}", "could not read the device name: {e}"))?;
         let raw = &value.as_raw().Anonymous.Anonymous;
         if raw.vt != VT_LPWSTR.0 {
             let _ = PropVariantClear(&mut value);
-            return Err("cihaz adı beklenmeyen türde".into());
+            return Err(t!("cihaz adı beklenmeyen türde", "the device name has an unexpected type").into());
         }
         let ptr = *(&raw.Anonymous as *const _ as *const *const u16);
         if ptr.is_null() {
             let _ = PropVariantClear(&mut value);
-            return Err("cihaz adı boş işaretçi".into());
+            return Err(t!("cihaz adı boş işaretçi", "the device name is a null pointer").into());
         }
         let mut len = 0;
         while *ptr.offset(len) != 0 {
@@ -102,8 +103,8 @@ pub fn find_render_device(name: &str) -> Result<Option<IMMDevice>, String> {
     unsafe {
         let coll = en
             .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
-            .map_err(|e| format!("cihazlar listelenemedi: {e}"))?;
-        let count = coll.GetCount().map_err(|e| format!("cihaz sayısı okunamadı: {e}"))?;
+            .map_err(|e| tf!("cihazlar listelenemedi: {e}", "could not list the devices: {e}"))?;
+        let count = coll.GetCount().map_err(|e| tf!("cihaz sayısı okunamadı: {e}", "could not count the devices: {e}"))?;
         for i in 0..count {
             let Ok(dev) = coll.Item(i) else { continue };
             if friendly_name(&dev).is_ok_and(|n| n == name) {
@@ -121,8 +122,8 @@ pub fn render_id_exists(id: &str) -> Result<bool, String> {
     unsafe {
         let coll = en
             .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
-            .map_err(|e| format!("cihazlar listelenemedi: {e}"))?;
-        let count = coll.GetCount().map_err(|e| format!("cihaz sayısı okunamadı: {e}"))?;
+            .map_err(|e| tf!("cihazlar listelenemedi: {e}", "could not list the devices: {e}"))?;
+        let count = coll.GetCount().map_err(|e| tf!("cihaz sayısı okunamadı: {e}", "could not count the devices: {e}"))?;
         for i in 0..count {
             let Ok(dev) = coll.Item(i) else { continue };
             if device_id(&dev).is_ok_and(|d| d == id) {
