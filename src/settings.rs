@@ -158,8 +158,23 @@ pub fn load() -> Settings {
 /// defaults name devices; an existing file without profiles (an installation
 /// from before profiles) gets one made from its current values.
 pub fn load_with(base: Settings) -> Settings {
-    let text = path().and_then(|p| std::fs::read_to_string(p).ok());
+    let text = path().and_then(|p| read_text(|| std::fs::read(&p)));
     Settings::from_file_text(text.as_deref(), base)
+}
+
+/// The settings file's text, `None` when there is no file. A file that is there
+/// but cannot be read right now (a scanner or a sync tool holds it) is tried
+/// again for a moment: taking it for a first launch would lose the profiles on
+/// the next save. Damaged characters cost only the lines they are in.
+fn read_text(read: impl Fn() -> std::io::Result<Vec<u8>>) -> Option<String> {
+    for _ in 0..20 {
+        match read() {
+            Ok(bytes) => return Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+    None
 }
 
 /// Settings values live on one line, so line breaks cannot be stored.
@@ -475,6 +490,23 @@ fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_is_busy_or_damaged_is_not_a_first_launch() {
+        use std::io::{Error, ErrorKind};
+        let tries = std::cell::Cell::new(0);
+        let busy_at_first = || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 3 {
+                Err(Error::from(ErrorKind::PermissionDenied))
+            } else {
+                Ok(b"offset_ms=185\ndevice_a=\xff\n".to_vec())
+            }
+        };
+        let text = read_text(busy_at_first).unwrap();
+        assert_eq!(Settings::parse(&text).offset_ms, 185);
+        assert_eq!(read_text(|| Err(Error::from(ErrorKind::NotFound))), None);
+    }
 
     #[test]
     fn round_trips() {
