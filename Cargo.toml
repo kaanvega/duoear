@@ -55,3 +55,10 @@ features = [
 # Autostart entry in HKCU\...\Run.
 [target.'cfg(windows)'.dependencies.winreg]
 version = "0.56"
+
+# A tray program that runs all day: small and tight. Unwinding stays, since the
+# audio thread relies on catch_unwind.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
