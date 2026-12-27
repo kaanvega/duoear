@@ -12,7 +12,7 @@ use crate::model::{self, Role};
 use duoear::bluetooth::PairedDevice;
 use duoear::{Language, Session, SessionConfig, Settings, Status, Transport};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How long after the last change settings are written to disk.
@@ -151,13 +151,25 @@ impl Drop for DevicesLoadingGuard {
     }
 }
 
+/// Writes settings to where they are kept.
+type Write = Box<dyn Fn(&Settings) + Send + Sync>;
+
 pub struct Shared {
     core: Mutex<Core>,
     waker: Waker,
+    /// Wakes the saver thread: something may be dirty, or the program quits.
+    save_wake: Condvar,
+    /// Held while writing, so an older copy of the settings cannot land after a
+    /// newer one.
+    write: Mutex<Write>,
 }
 
 impl Shared {
-    pub fn new(waker: Waker, mut settings: Settings) -> Arc<Self> {
+    pub fn new(waker: Waker, settings: Settings) -> Arc<Self> {
+        Self::with_writer(waker, settings, Box::new(Settings::save))
+    }
+
+    fn with_writer(waker: Waker, mut settings: Settings, write: Write) -> Arc<Self> {
         settings.offset_ms = model::clamp_offset(settings.offset_ms);
         settings.offset_le_ms = settings.offset_le_ms.map(model::clamp_offset);
         for p in &mut settings.profiles {
@@ -187,6 +199,8 @@ impl Shared {
                 autostart: false,
             }),
             waker,
+            save_wake: Condvar::new(),
+            write: Mutex::new(write),
         });
         shared.spawn_saver();
         shared
@@ -197,8 +211,18 @@ impl Shared {
     }
 
     /// Asks the UI loop to run its pump (state push, tray sync, window commands).
+    /// Every change of the settings ends here, so the saver is woken too.
     fn repaint(&self) {
+        self.save_wake.notify_all();
         (self.waker)();
+    }
+
+    /// Writes the settings as they are now. The copy is taken while holding the
+    /// writer, so writes happen in the order of the copies.
+    fn save_now(&self) {
+        let write = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        let settings = self.lock().settings.clone();
+        write(&settings);
     }
 
     /// Writes settings about a second after the last change, from its own
@@ -206,23 +230,24 @@ impl Shared {
     fn spawn_saver(self: &Arc<Self>) {
         let me = self.clone();
         let _ = std::thread::Builder::new().name("duoear-save".into()).spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(200));
-            let to_save = {
+            {
                 let mut c = me.lock();
-                if c.quitting {
-                    return; // shutdown() does the final save
-                }
-                match c.dirty_since {
-                    Some(t) if t.elapsed() >= SAVE_DELAY => {
-                        c.dirty_since = None;
-                        Some(c.settings.clone())
+                loop {
+                    if c.quitting {
+                        return; // shutdown() does the final save
                     }
-                    _ => None,
+                    let left = c.dirty_since.map(|t| SAVE_DELAY.saturating_sub(t.elapsed()));
+                    c = match left {
+                        None => me.save_wake.wait(c).unwrap_or_else(|e| e.into_inner()),
+                        Some(left) if !left.is_zero() => {
+                            me.save_wake.wait_timeout(c, left).unwrap_or_else(|e| e.into_inner()).0
+                        }
+                        Some(_) => break,
+                    };
                 }
-            };
-            if let Some(s) = to_save {
-                s.save();
+                c.dirty_since = None;
             }
+            me.save_now();
         });
     }
 
@@ -673,6 +698,7 @@ impl Shared {
             }
             c.quitting = true;
         }
+        self.save_wake.notify_all();
         log::event("quit requested");
         let me = self.clone();
         let spawned = std::thread::Builder::new().name("duoear-quit".into()).spawn(move || {
@@ -709,8 +735,60 @@ impl Shared {
         }
         // Dropping stops the streams and restores the default output device.
         drop(session);
-        let settings = self.lock().settings.clone();
-        settings.save();
+        self.save_wake.notify_all();
+        self.save_now();
         log::event("shutdown: settings saved");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    /// Shared state whose settings "file" is a list of the delays written.
+    fn shared_with(write: impl Fn(i32) + Send + Sync + 'static) -> Arc<Shared> {
+        Shared::with_writer(Box::new(|| {}), Settings::default(), Box::new(move |s| write(s.offset_ms)))
+    }
+
+    #[test]
+    fn a_change_is_saved_on_its_own_after_a_while() {
+        let (tx, rx) = mpsc::channel();
+        let shared = shared_with(move |ms| {
+            let _ = tx.send((ms, Instant::now()));
+        });
+        let changed = Instant::now();
+        shared.set_offset(10);
+        shared.set_offset(20);
+        let (ms, at) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(ms, 20);
+        assert!(at - changed >= SAVE_DELAY);
+        assert!(rx.recv_timeout(Duration::from_millis(1500)).is_err(), "once");
+        shared.shutdown();
+    }
+
+    #[test]
+    fn a_save_under_way_cannot_land_after_the_final_one() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let (list, released) = (written.clone(), Mutex::new(released));
+        let shared = shared_with(move |ms| {
+            if ms == 10 {
+                let _ = entered_tx.send(());
+                let _ = released.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            }
+            list.lock().unwrap().push(ms);
+        });
+        shared.set_offset(10);
+        entered.recv_timeout(Duration::from_secs(10)).unwrap();
+        // The saver is in the middle of writing the old delay.
+        shared.set_offset(20);
+        let quitting = shared.clone();
+        let quit = std::thread::spawn(move || quitting.shutdown());
+        std::thread::sleep(Duration::from_millis(200));
+        release.send(()).unwrap();
+        quit.join().unwrap();
+        assert_eq!(*written.lock().unwrap(), [10, 20]);
     }
 }
