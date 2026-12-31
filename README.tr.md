@@ -1,18 +1,40 @@
+<p align="center">
+  <img src="docs/tr/hero.png" alt="DuoEar: tek ses, iki kulak, aynı anda. Uygulama penceresinde gecikme 180 ms, sol kulakta işitme cihazı, sağ kulakta kablolu kulaklık görünüyor">
+</p>
+
 # DuoEar
 
-**Bir kulağında kablolu kulaklık, öbüründe Bluetooth işitme cihazı: bilgisayarın sesi ikisinde aynı anda.**
+**Bilgisayarını iki kulağınla duy: birinde kablolu kulaklık, öbüründe Bluetooth işitme cihazı, ikisi aynı anda.** Windows 11 için ücretsiz ve açık kaynak bir tepsi uygulaması.
 
-[English](README.md) &nbsp;·&nbsp; [Teknik ayrıntılar (İngilizce)](docs/details.md)
+<p align="center">
+  <a href="https://github.com/kaanvega/duoear/releases/latest"><b>⬇ Windows 11 için indir</b></a>
+  &nbsp;·&nbsp; <a href="#başlarken">Başlarken</a>
+  &nbsp;·&nbsp; <a href="#sorular">Sorular</a>
+  &nbsp;·&nbsp; <a href="docs/details.md">Teknik ayrıntılar (İngilizce)</a>
+  &nbsp;·&nbsp; <a href="README.md">English</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/kaanvega/duoear/releases/latest"><img src="https://img.shields.io/github/v/release/kaanvega/duoear?label=s%C3%BCr%C3%BCm&color=2d8cff" alt="Son sürüm"></a>
+  <a href="https://github.com/kaanvega/duoear/actions/workflows/ci.yml"><img src="https://github.com/kaanvega/duoear/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-3bd16f" alt="MIT lisansı"></a>
+</p>
+
+Bir kulağında işitme cihazı varsa ve öbürüyle iyi duyuyorsan Windows seni seçim yapmaya zorlar: ses ya cihaza gider ya kulaklığa. İkisine birden çaldığında da Bluetooth geç kalır ve her şeyi iki kez duyarsın.
+
+<p align="center">
+  <img src="docs/tr/sync.png" alt="DuoEar yokken işitme cihazı kulaklıktan 180 ms sonra çalıyor. DuoEar ile kulaklık 180 ms bekletiliyor ve ikisi birlikte çalıyor">
+</p>
+
+DuoEar ikisine birden çalar, kablolu tarafı da Bluetooth yetişene kadar bekletir.
+
+## İki tık tek tık olana kadar kadranı çevir
 
 <p align="center">
   <img src="docs/tr/main.gif" width="420" alt="DuoEar çalışırken: kadran 0'dan 180 ms'ye dönüyor, kilit tuşu bir ışık turuyla kapanıyor, kanal tuşu stereoya geçiyor ve sol kulağın sesi açılıyor">
 </p>
 
-<p align="center">
-  <a href="https://github.com/kaanvega/duoear/releases/latest"><b>Windows 11 için indir</b></a>
-</p>
-
-Bir kulağında işitme cihazı varsa ve öbürüyle iyi duyuyorsan Windows seni seçim yapmaya zorlar: ses ya cihaza gider ya kulaklığa. İkisine birden çaldığında da Bluetooth geç kalır ve her şeyi iki kez duyarsın. DuoEar ikisine birden çalar, kablolu tarafı da Bluetooth yetişene kadar bekletir.
+Araştıracak sayı, yapacak ölçüm yok. İki kulağında da test tıkı çalar, tek tık duyana kadar kadranı çevirir ve kilitlersin.
 
 ## Cihazı kulağına sürükle
 
@@ -32,7 +54,6 @@ DuoEar sistem tepsisinde yaşar. Pencere kapalıyken bir şey değişirse küç�
 
 ## Neler yapar
 
-- **Gecikmeyi kulağınla ayarlarsın.** Test tıkını aç, iki tık tek tık olana kadar kadranı çevir.
 - **Bütün ayarlar bir bakışta görünür.** Her tuşun çevresindeki ışık onun değeridir: gecikme, iki kulağın sesi, mono ya da stereo.
 - **Bağlantı kopunca durmaz.** İşitme cihazı koparsa kulaklık gecikmesiz çalmaya devam eder, cihaz dönünce yeniden eşitlenir.
 - **Kendisi az gecikme ekler.** Güvenlik tamponu bilgisayarına göre 6 ile 20 ms arasında kalır, ses kesilirse kendiliğinden büyür.
@@ -57,6 +78,8 @@ Zip dosyasını [Releases](https://github.com/kaanvega/duoear/releases/latest) s
 3. Tek tık duyana kadar kadranı çevir. Denediğimiz işitme cihazında klasik Bluetooth için değer 160 ile 215 ms arasında çıktı.
 4. Yanlışlıkla değişmesin diye kilit tuşuna bas.
 
+**Ekranda "Ses kaynağı bulunamadı" mı yazıyor?** DuoEar önce `Realtek Digital Output` adlı çıkışı arar, bu da her bilgisayarda yoktur. Dişliyi aç, **Gelişmiş** altındaki **Ses kaynağı**'ndan dinlemediğin bir çıkış seç, örneğin hoparlörü olmayan bir monitör.
+
 Bundan sonra DuoEar tepside durur. Windows ile başlatma gibi ayarlar güç anahtarının yanındaki dişlide. Profil değiştirmek ya da çıkmak için tepsi simgesine sağ tıkla.
 
 ### Kısayollar
@@ -70,6 +93,16 @@ Pencere kapalıyken de çalışır. `Ctrl+Alt+Shift` basılıyken:
 | `T` | Test tıkı |
 | `D` | DuoEar'ı aç ya da kapat |
 
+## Sorular
+
+**Windows 11 bunu kendisi yapamıyor mu?** Windows'un paylaşılan ses özelliği iki LE Audio cihazına ses gönderir. Kablolu kulaklıkla Bluetooth cihazını birlikte kullanmayı kapsamaz.
+
+**Benim işitme cihazımla çalışır mı?** Windows cihazı ses çıkışı olarak gösteriyorsa çalışması gerekir. DuoEar şimdiye kadar klasik Bluetooth üzerinden tek bir işitme cihazıyla ayarlandı, bu yüzden [seninkinde nasıl olduğunu yaz](https://github.com/kaanvega/duoear/issues).
+
+**Normal Bluetooth kulaklıkla olur mu?** DuoEar bütün Bluetooth çıkışlarına aynı davranır; işitme cihazının yerini bir Bluetooth kulaklık alabilir.
+
+**Bir yere veri gönderiyor mu?** Hayır. Ses bilgisayarında işlenir; hesap ve telemetri yok.
+
 ## Bilmen gerekenler
 
 - Videolarda ses, Bluetooth bağlantın kadar geç gelir. DuoEar iki kulağını eşitler ama Bluetooth'u hızlandıramaz, dudaklar biraz kayabilir. Tarayıcıda bunu [video eklentisi](extensions/lip-sync/README.md) telafi edebilir.
@@ -77,9 +110,13 @@ Pencere kapalıyken de çalışır. `Ctrl+Alt+Shift` basılıyken:
 - Bir program işitme cihazının mikrofonunu açarsa klasik Bluetooth telefon kalitesine düşer. Başka bir mikrofon seç.
 - DuoEar tıbbi bir cihaz değildir ve işitme cihazının ayarlarını değiştirmez.
 
-## Durum
+## Bir sonraki kişiye ulaşsın
 
-Erken aşamada, şimdilik bir kişi kullanıyor. Hataları [Issues](https://github.com/kaanvega/duoear/issues) bölümüne yazabilirsin. `duoear-cli --list` çıktısını da ekle.
+DuoEar daha yeni ve onu deneyen her kulakla iyileşiyor.
+
+- **Denedin mi?** Cihazını ve işe yarayan gecikmeyi [Issues](https://github.com/kaanvega/duoear/issues) bölümüne yaz. Hata bildiriyorsan `duoear-cli --list` çıktısını da ekle.
+- **Beğendin mi?** Yıldız vermen başkalarının onu bulmasını kolaylaştırır.
+- **İki kulağı farklı duyan birini tanıyor musun?** Ona bu sayfayı gönder.
 
 ## Lisans
 

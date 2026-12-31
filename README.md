@@ -1,19 +1,40 @@
+<p align="center">
+  <img src="docs/hero.png" alt="DuoEar: one sound, both ears, same moment. The app window shows a delay of 180 ms, a hearing aid on the left ear and a wired headphone on the right">
+</p>
+
 # DuoEar
 
-**One ear on a wired headphone, the other on a Bluetooth hearing aid, both hearing your PC at the same moment.**
+**Hear your PC with both ears: one on a wired headphone, the other on a Bluetooth hearing aid, at the same moment.** A free, open source tray app for Windows 11.
 
-[![CI](https://github.com/kaanvega/duoear/actions/workflows/ci.yml/badge.svg)](https://github.com/kaanvega/duoear/actions/workflows/ci.yml)
-&nbsp;·&nbsp; [Türkçe](README.tr.md) &nbsp;·&nbsp; [Technical details](docs/details.md)
+<p align="center">
+  <a href="https://github.com/kaanvega/duoear/releases/latest"><b>⬇ Download for Windows 11</b></a>
+  &nbsp;·&nbsp; <a href="#getting-started">Getting started</a>
+  &nbsp;·&nbsp; <a href="#questions">Questions</a>
+  &nbsp;·&nbsp; <a href="docs/details.md">Technical details</a>
+  &nbsp;·&nbsp; <a href="README.tr.md">Türkçe</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/kaanvega/duoear/releases/latest"><img src="https://img.shields.io/github/v/release/kaanvega/duoear?label=release&color=2d8cff" alt="Latest release"></a>
+  <a href="https://github.com/kaanvega/duoear/actions/workflows/ci.yml"><img src="https://github.com/kaanvega/duoear/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3bd16f" alt="MIT license"></a>
+</p>
+
+If you wear a hearing aid in one ear and hear well with the other, Windows makes you choose: sound goes to the hearing aid or to the headphone. Play it on both and Bluetooth arrives late, so you hear everything twice.
+
+<p align="center">
+  <img src="docs/sync.png" alt="Without DuoEar the hearing aid plays 180 ms after the headphone. With DuoEar the headphone is held back 180 ms and both play together">
+</p>
+
+DuoEar plays to both and holds the wired side back until they match.
+
+## Turn the dial until two ticks become one
 
 <p align="center">
   <img src="docs/main.gif" width="420" alt="DuoEar at work: the dial turns from 0 to 180 ms, the lock key closes with a sweep of light, the channel key flips to stereo and the left ear gets louder">
 </p>
 
-<p align="center">
-  <a href="https://github.com/kaanvega/duoear/releases/latest"><b>Download for Windows 11</b></a>
-</p>
-
-If you wear a hearing aid in one ear and hear well with the other, Windows makes you choose: sound goes to the hearing aid or to the headphone. Play it on both and Bluetooth arrives late, so you hear everything twice. DuoEar plays to both and holds the wired side back until they match.
+No numbers to look up and nothing to measure. A test tick plays in each ear, you turn the dial until you hear a single tick, and you lock it.
 
 ## Drag a device onto an ear
 
@@ -33,7 +54,6 @@ DuoEar lives in the system tray. When something changes while the window is clos
 
 ## What it does
 
-- **Sets the delay by ear.** Turn on the test tick and turn the dial until two ticks become one.
 - **Shows every setting at a glance.** The ring of light round each key is its value: the delay, each ear's volume, mono or stereo.
 - **Copes with disconnects.** If the hearing aid drops out, the headphone carries on without delay. When it returns, they line up again.
 - **Adds little delay of its own.** The safety buffer follows your PC, between 6 and 20 ms, and grows by itself if the sound ever drops out.
@@ -58,6 +78,8 @@ Download the zip from [Releases](https://github.com/kaanvega/duoear/releases/lat
 3. Turn the dial until you hear a single tick. With the hearing aid we tried, classic Bluetooth needed between 160 and 215 ms.
 4. Press the lock key so nothing changes it by accident.
 
+**Does the display say "Sound source not found"?** DuoEar first looks for an output called `Realtek Digital Output`, and not every PC has one. Open the gear, go to **Advanced**, **Sound source**, and pick any output you do not listen to, such as a monitor without speakers.
+
 After that DuoEar stays in the tray. The gear next to the power switch holds the settings, such as starting with Windows. Right-click the tray icon to switch profiles or quit.
 
 ### Shortcuts
@@ -71,6 +93,16 @@ They work while the window is closed. Hold `Ctrl+Alt+Shift` and press:
 | `T` | Test tick |
 | `D` | DuoEar on or off |
 
+## Questions
+
+**Can't Windows 11 do this by itself?** Its shared audio feature sends sound to two LE Audio devices. It does not cover a wired headphone together with a Bluetooth device.
+
+**Does it work with my hearing aid?** It should if Windows lists the hearing aid as a sound output. DuoEar has been tuned with one hearing aid over classic Bluetooth so far, so [tell us how yours does](https://github.com/kaanvega/duoear/issues).
+
+**What about ordinary Bluetooth headphones?** DuoEar treats every Bluetooth output the same way, so a Bluetooth headphone or earbud can take the hearing aid's place.
+
+**Does it send anything anywhere?** No. Sound is processed on your PC, and there is no account and no telemetry.
+
 ## Good to know
 
 - Sound in videos arrives as late as your Bluetooth link. DuoEar keeps your ears together, but it cannot make Bluetooth faster, so lips may be slightly off. In a browser, the [video extension](extensions/lip-sync/README.md) can make up for it.
@@ -79,9 +111,13 @@ They work while the window is closed. Hold `Ctrl+Alt+Shift` and press:
 - DuoEar speaks English and Turkish and follows the language of Windows; you can also choose in the settings.
 - DuoEar is not a medical device and does not change your hearing aid's settings.
 
-## Status
+## Help it reach the next person
 
-Early, with one user so far. Bug reports are welcome in [Issues](https://github.com/kaanvega/duoear/issues). Please include the output of `duoear-cli --list`.
+DuoEar is young, and it gets better with every ear that tries it.
+
+- **Tried it?** Open an [issue](https://github.com/kaanvega/duoear/issues) with your device and the delay that worked. For a bug, please add the output of `duoear-cli --list`.
+- **Like it?** A star helps other people find it.
+- **Know someone who hears differently in each ear?** Send them this page.
 
 ## License
 
