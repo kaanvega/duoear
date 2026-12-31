@@ -25,11 +25,13 @@
 
 use crate::alarm::Alarm;
 use crate::autostart;
+use crate::delays::{self, DelayLog};
 use crate::hotkeys::{self, Hotkeys};
 use crate::icon;
 use crate::instance::Guard;
 use crate::log;
-use crate::model::{self, Command, PickerDevice, Role};
+use crate::model::{self, CheckStep, Command, PickerDevice, Role};
+use crate::report;
 use crate::state::{Shared, WindowCmd};
 use crate::tray::{Tray, TrayView};
 use crate::Args;
@@ -71,6 +73,10 @@ const CARD: LogicalSize<f64> = LogicalSize::new(344.0, 112.0);
 const LEAVE_LIMIT: Duration = Duration::from_millis(600);
 /// A card that never reports back is taken down after this long.
 const CARD_LIMIT: Duration = Duration::from_secs(20);
+/// While the card checks the tick it may stay this long.
+const CHECK_LIMIT: Duration = Duration::from_secs(180);
+/// The least time between two log lines about dropouts.
+const DROPOUT_LOG: Duration = Duration::from_secs(10);
 /// How often the tray icon follows the sound, and how often the rest is looked
 /// at, while the window is closed and a session runs.
 const ICON_EVERY: Duration = Duration::from_millis(66);
@@ -112,6 +118,9 @@ enum UserEvent {
     /// The card is over, or was clicked.
     NoteDone,
     NoteOpen,
+    NoteCheck(CheckStep),
+    /// The page asked for a problem report.
+    Report,
 }
 
 /// Builds the (hidden) window, then runs the event loop until the program
@@ -174,6 +183,11 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         let _ = std::fs::create_dir_all(dir);
     }
 
+    let delays_proxy = proxy.clone();
+    let delay_log = DelayLog::open(duoear::settings::data_dir().map(|d| d.join("delays.csv")), move || {
+        let _ = delays_proxy.send_event(UserEvent::Wake);
+    });
+
     let mut app = App {
         shared,
         window,
@@ -206,6 +220,12 @@ pub fn run(settings: Settings, instance: Guard, args: &Args) {
         enter_owed: false,
         note_owed: None,
         glance: None,
+        checking: false,
+        asked_ear: model::IDX_LEFT,
+        delay_log,
+        tracker: delays::Tracker::default(),
+        logged_devices: Default::default(),
+        logged_dropouts: (0, None),
         meter: icon::Meter::default(),
         face: icon::Face::still(false),
         live: false,
@@ -333,6 +353,13 @@ fn handle_ipc(msg: &str, window: &Window, shared: &Arc<Shared>, proxy: &EventLoo
         Command::NoteOpen => {
             let _ = proxy.send_event(UserEvent::NoteOpen);
         }
+        Command::NoteCheck(step) => {
+            let _ = proxy.send_event(UserEvent::NoteCheck(step));
+        }
+        Command::Report => {
+            let _ = proxy.send_event(UserEvent::Report);
+        }
+        Command::ReportOpen => report::open_issues(),
     }
 }
 
@@ -393,6 +420,16 @@ struct App {
     note_owed: Option<String>,
     /// The last look at what the card watches.
     glance: Option<model::Glance>,
+    /// The card is checking the tick: the tick is on for it.
+    checking: bool,
+    /// Backend index of the ear the last asking card was about.
+    asked_ear: usize,
+    delay_log: DelayLog,
+    tracker: delays::Tracker,
+    /// What the log last said about source, left and right.
+    logged_devices: [String; 3],
+    /// The dropout count last logged, and when.
+    logged_dropouts: (u32, Option<Instant>),
     /// The tray icon: how loud, what it shows, whether it follows the sound.
     meter: icon::Meter,
     face: icon::Face,
@@ -462,6 +499,11 @@ impl App {
                 self.show();
                 self.pump();
             }
+            Event::UserEvent(UserEvent::NoteCheck(step)) => {
+                self.note_check(step);
+                self.pump();
+            }
+            Event::UserEvent(UserEvent::Report) => report::start(&self.shared, self.delay_log.recent()),
             Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
                 // So the arrow keys reach the page.
                 self.focus_webview();
@@ -599,8 +641,10 @@ impl App {
             self.shared.refresh_devices();
         }
 
-        let (settings, busy, tick, status, devices, paired, transports, autostart, setup_requested, bridge_snap) = {
+        let (settings, busy, tick, status, devices, paired, transports, autostart, setup_requested, bridge_snap, edits, dropouts, reported) = {
             let mut c = self.shared.lock();
+            let reported = if self.ui_ready { c.reported.take() } else { None };
+            let dropouts = c.session.as_ref().map(|s| s.ctl().underruns.load(Relaxed));
             let setup_requested = self.ui_ready && std::mem::take(&mut c.setup_requested);
             let bridge_snap = if let Some(s) = &c.session {
                 let ctl = s.ctl();
@@ -635,8 +679,13 @@ impl App {
                 c.autostart,
                 setup_requested,
                 bridge_snap,
+                c.offset_edits,
+                dropouts,
+                reported,
             )
         };
+        self.log_devices(&settings, status.as_ref(), dropouts, now);
+        self.record_delay(&settings, status.as_ref(), edits, now);
         if settings.lip_sync_bridge {
             if self.bridge.is_none() && !self.bridge_failed {
                 match BridgeServer::start(duoear::bridge::DEFAULT_PORT) {
@@ -685,8 +734,16 @@ impl App {
         }
         // Something changed behind a closed window: say so with a card.
         let news = self.glance.as_ref().and_then(|before| model::note(before, &glance));
+        let (news, ends_check) = model::check_news(self.checking, news);
         self.glance = Some(glance);
+        // After the look is stored, so the tick going off is not news.
+        if ends_check {
+            self.end_check(false);
+        }
         if let Some(note) = news.filter(|_| settings.tray_notes && matches!(self.shown, Shown::Hidden | Shown::Card(_))) {
+            if note["ask"] == true {
+                self.asked_ear = if note["ear"] == "L" { model::IDX_LEFT } else { model::IDX_RIGHT };
+            }
             self.note_owed = Some(note.to_string());
             self.show_card();
         }
@@ -694,7 +751,12 @@ impl App {
         // State push: only when it differs from what the page already has.
         if self.ui_ready {
             let mut state = model::state_json(&settings, busy, tick, status.as_ref(), devices.as_deref());
-            state["settings"] = model::settings_json(&settings, autostart::SUPPORTED.then_some(autostart), devices.as_deref());
+            state["settings"] = model::settings_json(
+                &settings,
+                autostart::SUPPORTED.then_some(autostart),
+                devices.as_deref(),
+                &self.delay_log.recent(),
+            );
             state["lang"] = if duoear::i18n::english() { "en" } else { "tr" }.into();
             let text = state.to_string();
             if self.force_push || self.last_state.as_deref() != Some(text.as_str()) {
@@ -715,6 +777,10 @@ impl App {
             }
         }
 
+        if let Some(copied) = reported {
+            self.eval(&format!("window.duoear&&window.duoear.reported&&window.duoear.reported({copied})"));
+        }
+
         // After the state push: the setup screen starts from the profiles the
         // page has, and a page that was only just created has none before it.
         if setup_requested {
@@ -722,6 +788,93 @@ impl App {
         }
 
         self.push_level(now);
+    }
+
+    /// Writes changes of the three devices and of the dropout count to the log.
+    fn log_devices(&mut self, settings: &Settings, status: Option<&Status>, dropouts: Option<u32>, now: Instant) {
+        for (line, logged) in model::device_lines(settings, status).into_iter().zip(&mut self.logged_devices) {
+            if *logged != line {
+                log::event(&line);
+                *logged = line;
+            }
+        }
+        let count = dropouts.unwrap_or(0);
+        let (logged, at) = self.logged_dropouts;
+        if count < logged {
+            // A new session counts from zero.
+            self.logged_dropouts = (0, None);
+        } else if count > logged && at.map_or(true, |at| now.duration_since(at) >= DROPOUT_LOG) {
+            log::event(&format!("dropouts: {count}"));
+            self.logged_dropouts = (count, Some(now));
+        }
+    }
+
+    /// Feeds the record of Bluetooth delays.
+    fn record_delay(&mut self, settings: &Settings, status: Option<&Status>, edits: u64, now: Instant) {
+        let ears = [status.map(|s| &s.a), status.map(|s| &s.b)].map(|d| {
+            d.and_then(|d| Some(delays::Playing { link: model::bt_link(d)?, device: d.name.clone()? }))
+        });
+        let events = self.tracker.observe(&delays::Seen {
+            ears,
+            delay: settings.effective_offset(status.is_some_and(Status::le_active)),
+            edits,
+            profile: settings.active_profile.as_deref(),
+            now,
+        });
+        self.delay_log.add(events);
+    }
+
+    /// The check on the card: the tick is on while it runs.
+    fn note_check(&mut self, step: CheckStep) {
+        match step {
+            CheckStep::Start => {
+                if matches!(self.shown, Shown::Card(_)) && !self.checking {
+                    log::event("check: started");
+                    self.checking = true;
+                    self.shared.set_tick(true);
+                    self.shown = Shown::Card(Instant::now() + CHECK_LIMIT);
+                    self.settle_glance();
+                }
+            }
+            CheckStep::Confirm => {
+                if self.checking {
+                    let delay = {
+                        let c = self.shared.lock();
+                        c.settings.effective_offset(c.status.as_ref().is_some_and(Status::le_active))
+                    };
+                    log::event(&format!("check: confirmed at {delay} ms"));
+                    let events = self.tracker.confirm(self.asked_ear, delay);
+                    self.delay_log.add(events);
+                    self.end_check(false);
+                }
+            }
+            CheckStep::End => self.end_check(false),
+        }
+    }
+
+    /// Ends a check, if one runs. The tick goes off unless the window opens.
+    fn end_check(&mut self, keep_tick: bool) {
+        if !std::mem::take(&mut self.checking) {
+            return;
+        }
+        log::event("check: over");
+        if !keep_tick {
+            self.shared.set_tick(false);
+        }
+        if matches!(self.shown, Shown::Card(_)) {
+            self.shown = Shown::Card(Instant::now() + CARD_LIMIT);
+        }
+        self.settle_glance();
+    }
+
+    fn settle_glance(&mut self) {
+        let (tick, offset) = {
+            let c = self.shared.lock();
+            (c.tick, c.settings.effective_offset(c.status.as_ref().is_some_and(Status::le_active)))
+        };
+        if let Some(glance) = &mut self.glance {
+            glance.settle(tick, offset);
+        }
     }
 
     /// Level push, about 60 times a second while shown and running. Silence is
@@ -757,6 +910,8 @@ impl App {
         if self.webview.is_none() && !self.create_webview(true) {
             return;
         }
+        // The open window has its own tick key: the tick stays as it is.
+        self.end_check(true);
         let opening = self.shown != Shown::Open || self.window.is_minimized();
         self.window.set_minimized(false);
         if opening {
@@ -790,6 +945,7 @@ impl App {
 
     /// Takes the window off the screen, open or card.
     fn hide(&mut self) {
+        self.end_check(false);
         // The card was shown behind tao's back (see `show_card`), so it has to
         // be hidden the same way; for the open window both are needed.
         #[cfg(windows)]
@@ -1085,6 +1241,10 @@ impl App {
         ));
         self.bridge = None;
         self.shared.shutdown();
+        // What was changed in this connection, and everything still unwritten.
+        let events = self.tracker.finish();
+        self.delay_log.add(events);
+        self.delay_log.close();
         self.tray = None;
         self.hotkeys = None;
         log::event("exit");

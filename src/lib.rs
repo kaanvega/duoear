@@ -13,6 +13,7 @@ pub mod engine;
 pub mod i18n;
 pub mod session;
 pub mod settings;
+pub mod source;
 pub mod transport;
 
 #[cfg(windows)]
@@ -30,12 +31,15 @@ pub use session::{
 pub use settings::{Profile, Settings};
 pub use transport::Transport;
 
+// The devices a new installation starts with. Only macOS has names every
+// machine shares; elsewhere they are empty, a normal state: nothing is played
+// and the default output is left alone until the user (or setup) chooses.
 #[cfg(target_os = "macos")]
 pub const DEFAULT_SRC: &str = "BlackHole";
 #[cfg(target_os = "macos")]
 pub const DEFAULT_A: &str = "External Headphones";
 #[cfg(not(target_os = "macos"))]
-pub const DEFAULT_SRC: &str = "Realtek Digital Output";
+pub const DEFAULT_SRC: &str = "";
 #[cfg(not(target_os = "macos"))]
-pub const DEFAULT_A: &str = "EarPods";
-pub const DEFAULT_B: &str = "Phonak";
+pub const DEFAULT_A: &str = "";
+pub const DEFAULT_B: &str = "";

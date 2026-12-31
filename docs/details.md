@@ -9,7 +9,7 @@ Windows audio ──> sink output ──loopback──> DuoEar ──┬── d
                  (nobody listens)                    └── at once ──> Bluetooth hearing aid
 ```
 
-1. Windows plays into an output nobody listens to, the *sink*. The default is `Realtek Digital Output`.
+1. Windows plays into an output nobody listens to, the *sink*. When you save the first setup, DuoEar takes an optical (S/PDIF) output or a virtual cable that is in neither ear. Speakers and displays can be heard, so it never takes one without asking.
 2. DuoEar records that output through WASAPI loopback and plays it on both real devices.
 3. Bluetooth is late, so the wired side is held back by the delay you set. If the wired side is the late one, use a negative delay.
 4. Two devices never run at exactly the same speed. DuoEar follows the drift by changing playback speed by at most 0.5 %.
@@ -46,6 +46,12 @@ DuoEar does not send Auracast broadcasts. We found no public Windows API that le
 - Neither ear has to be connected at start. A missing device shows as not connected and starts playing when it returns. Devices are scanned about once a second.
 - While one ear is missing, the other plays with no added delay.
 - If the sink is missing, DuoEar shows an error and keeps looking for it.
+
+## The delay after a reconnect
+
+When a Bluetooth ear returns while the window is closed, the card by the tray offers a check with the test tick. We do not know yet how much the delay really differs between connections, so DuoEar keeps a record on your PC.
+
+`%APPDATA%\duoear\delays.csv` holds the last 500 lines: `time,device,link,delay_ms,how`. `how` is `connected` (the ear started playing, with the delay in effect), `changed` (you set another delay) or `confirmed` (you pressed the check mark on the card). Nothing is sent anywhere. You can delete the file.
 
 ## The Windows default output
 

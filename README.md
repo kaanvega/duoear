@@ -55,7 +55,7 @@ DuoEar lives in the system tray. When something changes while the window is clos
 ## What it does
 
 - **Shows every setting at a glance.** The ring of light round each key is its value: the delay, each ear's volume, mono or stereo.
-- **Copes with disconnects.** If the hearing aid drops out, the headphone carries on without delay. When it returns, they line up again.
+- **Copes with disconnects.** If the hearing aid drops out, the headphone carries on without delay. When it returns, they line up again, and a card by the tray lets you check the delay.
 - **Adds little delay of its own.** The safety buffer follows your PC, between 6 and 20 ms, and grows by itself if the sound ever drops out.
 - **Can line up web video too.** An optional [browser extension](extensions/lip-sync/README.md) holds the picture back to match the sound. Experimental.
 - **Knows classic Bluetooth from LE Audio.** Each has its own delay. LE Audio has not been tried on real hardware yet.
@@ -65,7 +65,7 @@ DuoEar lives in the system tray. When something changes while the window is clos
 
 - Windows 11 with the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 normally includes
 - A wired headphone and a Bluetooth hearing aid or headphone
-- One output you do not use, such as `Realtek Digital Output`
+- One output you do not use, such as an optical output or a virtual cable. DuoEar picks it, or asks
 
 macOS builds, but nobody has used it on a real Mac yet.
 
@@ -78,7 +78,7 @@ Download the zip from [Releases](https://github.com/kaanvega/duoear/releases/lat
 3. Turn the dial until you hear a single tick. With the hearing aid we tried, classic Bluetooth needed between 160 and 215 ms.
 4. Press the lock key so nothing changes it by accident.
 
-**Does the display say "Sound source not found"?** DuoEar first looks for an output called `Realtek Digital Output`, and not every PC has one. Open the gear, go to **Advanced**, **Sound source**, and pick any output you do not listen to, such as a monitor without speakers.
+**Does setup ask which output Windows should play into?** DuoEar found no silent output to take by itself. Pick one you do not listen to, such as a monitor without speakers. You can change it later behind the gear, under **Advanced**, **Sound source**.
 
 After that DuoEar stays in the tray. The gear next to the power switch holds the settings, such as starting with Windows. Right-click the tray icon to switch profiles or quit.
 
@@ -115,7 +115,7 @@ They work while the window is closed. Hold `Ctrl+Alt+Shift` and press:
 
 DuoEar is young, and it gets better with every ear that tries it.
 
-- **Tried it?** Open an [issue](https://github.com/kaanvega/duoear/issues) with your device and the delay that worked. For a bug, please add the output of `duoear-cli --list`.
+- **Tried it?** Open an [issue](https://github.com/kaanvega/duoear/issues) with your device and the delay that worked. For a bug, press **Report a problem** at the end of the settings and paste what it copies.
 - **Like it?** A star helps other people find it.
 - **Know someone who hears differently in each ear?** Send them this page.
 

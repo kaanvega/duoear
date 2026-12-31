@@ -356,8 +356,8 @@ impl Settings {
                 "mono" => s.mono = value.parse().unwrap_or(s.mono),
                 "vol_a" => s.vol[0] = value.parse().unwrap_or(s.vol[0]),
                 "vol_b" => s.vol[1] = value.parse().unwrap_or(s.vol[1]),
-                // An empty sink or A needle is a damaged line, not a choice;
-                // an empty B needle is a valid "I have no B device".
+                // An empty sink or A needle keeps the base value (empty, or a
+                // platform's built-in name); an empty B needle is a valid "I have no B device".
                 "device_src" if !value.is_empty() => s.src = value.into(),
                 "device_a" if !value.is_empty() => s.a = value.into(),
                 "device_b" => s.b = value.into(),
@@ -596,11 +596,12 @@ mod tests {
 
     #[test]
     fn device_keys_parse_and_ignore_damaged_values() {
-        let s = Settings::parse(
+        let s = Settings::parse_with(
             "device_src=BlackHole\ndevice_a=\ndevice_b=\nmanage_default_device=maybe\n\u{feff}junk\n",
+            Settings { a: "Wired".into(), b: "Aid".into(), ..Settings::default() },
         );
         assert_eq!(s.src, "BlackHole");
-        assert_eq!(s.a, DEFAULT_A, "empty A needle is ignored");
+        assert_eq!(s.a, "Wired", "empty A needle is ignored");
         assert_eq!(s.b, "", "empty B needle means no B device");
         assert!(!s.manage_default_device, "unparsable bool keeps the default");
         assert!(Settings::parse("manage_default_device=true").manage_default_device);
@@ -754,9 +755,18 @@ device_b=Phonak
     }
 
     #[test]
+    fn a_new_installation_names_no_device_of_the_authors() {
+        let s = Settings::default();
+        if cfg!(target_os = "macos") {
+            assert_eq!((s.src.as_str(), s.a.as_str(), s.b.as_str()), ("BlackHole", "External Headphones", ""));
+        } else {
+            assert_eq!((s.src.as_str(), s.a.as_str(), s.b.as_str()), ("", "", ""));
+        }
+    }
+
+    #[test]
     fn a_missing_file_is_a_first_launch_even_though_the_defaults_name_devices() {
-        let base = Settings { manage_default_device: true, ..Settings::default() };
-        assert!(!base.a.is_empty());
+        let base = Settings { manage_default_device: true, a: "EarPods".into(), b: "Phonak".into(), ..Settings::default() };
         let s = Settings::from_file_text(None, base.clone());
         assert!(s.profiles.is_empty());
         assert_eq!(s.active_profile, None);
@@ -838,7 +848,7 @@ device_b=Phonak
         assert_eq!(s.offset_le_ms, None, "p1 has none");
         assert!(s.activate("p2"));
         assert_eq!(s.offset_le_ms, Some(25));
-        let old = Settings::from_file_text(Some("offset_ms=185\noffset_le_ms=45\n"), Settings::default());
+        let old = Settings::from_file_text(Some("offset_ms=185\noffset_le_ms=45\ndevice_a=EarPods\n"), Settings::default());
         assert_eq!((old.profiles[0].offset_ms, old.profiles[0].offset_le_ms), (185, Some(45)));
     }
 

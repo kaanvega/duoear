@@ -8,6 +8,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
 use duoear::bridge::{BridgeServer, BridgeSnapshot};
 use duoear::session::describe_devices;
+use duoear::source::pick_source;
 use duoear::settings;
 use duoear::transport::{render_transports, transport_of, uses_classic_link};
 use duoear::{t, tf};
@@ -144,6 +145,7 @@ fn main() -> Result<()> {
         config.manage_default_device = m;
     }
     config.force_game_stream = args.game_stream;
+    choose_missing(&mut config, &saved);
 
     let bridge = if saved.lip_sync_bridge {
         BridgeServer::start(duoear::bridge::DEFAULT_PORT).ok()
@@ -188,6 +190,31 @@ fn main() -> Result<()> {
     drop(bridge);
     drop(session);
     run.map(|_| ())
+}
+
+/// Picks a source when none is set, and says what to pass for whatever is
+/// still not chosen.
+fn choose_missing(config: &mut SessionConfig, saved: &settings::Settings) {
+    if config.src.trim().is_empty() {
+        let outputs = duoear::list_output_devices();
+        let mut ears = vec![config.a.as_str(), config.b.as_str()];
+        ears.extend(saved.profiles.iter().flat_map(|p| [p.left.as_str(), p.right.as_str()]));
+        let picked = pick_source(&outputs, &render_transports(), &duoear::bluetooth::paired_devices(), &ears)
+            .map(String::from);
+        match picked {
+            Some(name) => {
+                println!("{}", tf!("Ses kaynağı seçildi: {name} (değiştirmek için --src <AD>)", "Sound source chosen: {name} (--src <NAME> to change it)"));
+                config.src = name;
+            }
+            None => println!("{}", tf!("Ses kaynağı yok: --src <AD> ile dinlemediğin bir çıkışı ver (--list adları gösterir)", "No sound source: pass --src <NAME> with an output you do not listen to (--list shows the names)")),
+        }
+    }
+    if config.a.trim().is_empty() {
+        println!("{}", tf!("Sağ kulak seçilmedi: --a <AD> ver", "No device for the right ear: pass --a <NAME>"));
+    }
+    if config.b.trim().is_empty() {
+        println!("{}", tf!("Sol kulak seçilmedi: --b <AD> ver", "No device for the left ear: pass --b <NAME>"));
+    }
 }
 
 fn print_devices(status: &Status, eol: &str) {

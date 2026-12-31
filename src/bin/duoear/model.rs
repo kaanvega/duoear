@@ -1,13 +1,17 @@
 //! Small pure helpers (limits, the UI's message format, the state object it
 //! receives) kept apart from the window code so they can be unit tested.
 
+use crate::delays::Link;
 use duoear::bluetooth::{link_state, PairedDevice};
 use duoear::transport::{transport_of, uses_classic_link};
 use duoear::settings::{default_profile_name, MAX_PROFILES, MAX_PROFILE_NAME};
 use duoear::{t, tf, Language};
+use duoear::source::{pick_source, quiet_rank};
 use duoear::{DeviceState, DeviceStatus, Profile, Settings, Status, Transport};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
+
+pub use duoear::source::same_device;
 
 /// Delay range offered by the GUI, in ms. Symmetric: positive delays the right
 /// ear (output A), negative delays the left ear (output B).
@@ -118,6 +122,22 @@ pub enum Command {
     /// The card by the tray has gone, or was clicked.
     NoteDone,
     NoteOpen,
+    /// The "still one tick?" check on the card.
+    NoteCheck(CheckStep),
+    /// Put the problem report on the clipboard.
+    Report,
+    /// Open the page where a problem is reported.
+    ReportOpen,
+}
+
+/// What the check on the card asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStep {
+    Start,
+    /// One tick was heard.
+    Confirm,
+    /// Over without an answer.
+    End,
 }
 
 fn parse_flag(v: &str) -> Option<bool> {
@@ -173,6 +193,11 @@ pub fn parse_command(msg: &str) -> Option<Command> {
         ["win", "gone"] => Some(Command::WinGone),
         ["note", "done"] => Some(Command::NoteDone),
         ["note", "open"] => Some(Command::NoteOpen),
+        ["note", "check", "1"] => Some(Command::NoteCheck(CheckStep::Start)),
+        ["note", "check", "ok"] => Some(Command::NoteCheck(CheckStep::Confirm)),
+        ["note", "check", "0"] => Some(Command::NoteCheck(CheckStep::End)),
+        ["report"] => Some(Command::Report),
+        ["report", "open"] => Some(Command::ReportOpen),
         _ => None,
     }
 }
@@ -190,6 +215,60 @@ fn device_state_word(needle: &str, status: Option<&DeviceStatus>) -> &'static st
         Some(DeviceState::Missing) => "missing",
         Some(DeviceState::Error(_)) => "error",
     }
+}
+
+/// [`device_state_word`] for an ear. With no source chosen nothing plays, so
+/// an ear waiting for it is idle, not at fault.
+fn ear_state_word(src: &str, needle: &str, status: Option<&DeviceStatus>) -> &'static str {
+    match device_state_word(needle, status) {
+        "error" if src.trim().is_empty() => "idle",
+        word => word,
+    }
+}
+
+/// The Bluetooth link a playing output uses, `None` for anything else.
+pub fn bt_link(d: &DeviceStatus) -> Option<Link> {
+    match (&d.state, d.transport) {
+        (DeviceState::Playing, Some(Transport::Classic)) => Some(Link::Classic),
+        (DeviceState::Playing, Some(Transport::LeAudio)) => Some(Link::Le),
+        _ => None,
+    }
+}
+
+/// What the log says about source, left ear and right ear; a line is written
+/// when one of them reads differently than before.
+pub fn device_lines(settings: &Settings, status: Option<&Status>) -> [String; 3] {
+    let line = |what: &str, needle: &str, d: Option<&DeviceStatus>| {
+        let state = match d.map(|d| &d.state) {
+            Some(DeviceState::Error(e)) if !needle.trim().is_empty() => format!("error: {e}"),
+            _ => device_state_word(needle, d).to_string(),
+        };
+        match d.and_then(|d| d.name.as_deref()) {
+            Some(name) => format!("{what}: {state} ({name})"),
+            None => format!("{what}: {state}"),
+        }
+    };
+    [
+        line("source", &settings.src, status.map(|s| &s.sink)),
+        line("left", &settings.b, status.map(|s| &s.b)),
+        line("right", &settings.a, status.map(|s| &s.a)),
+    ]
+}
+
+/// The source to take after a profile save: one is wanted when no listed
+/// output is the chosen one (none chosen, or gone).
+pub fn source_after_save(
+    settings: &Settings,
+    devices: &[String],
+    transports: &[(String, Transport)],
+    paired: &[PairedDevice],
+) -> Option<String> {
+    if devices.iter().any(|d| duoear::session::name_matches(d, &settings.src)) {
+        return None;
+    }
+    let mut ears = vec![settings.a.as_str(), settings.b.as_str()];
+    ears.extend(settings.profiles.iter().flat_map(|p| [p.left.as_str(), p.right.as_str()]));
+    pick_source(devices, transports, paired, &ears).map(String::from)
 }
 
 /// Lower case with Turkish `I`/`İ` handling (`I` -> `ı`, `İ` -> `i`).
@@ -248,12 +327,12 @@ pub fn short_label(name: &str) -> String {
     }
 }
 
-fn device_json(needle: &str, status: Option<&DeviceStatus>) -> Value {
+fn device_json(needle: &str, status: Option<&DeviceStatus>, state: &'static str) -> Value {
     let name = status.and_then(|d| d.name.as_deref());
     json!({
         "label": short_label(name.unwrap_or(needle)),
         "name": name,
-        "state": device_state_word(needle, status),
+        "state": state,
         "le": status.is_some_and(|d| d.transport == Some(Transport::LeAudio)),
     })
 }
@@ -273,6 +352,8 @@ pub struct PickerDevice {
     /// Attached over Bluetooth LE Audio.
     pub le: bool,
     pub label: String,
+    /// Nobody hears it: setup need not ask before taking it as the source.
+    pub quiet: bool,
 }
 
 /// The list for `window.duoear.devices`: every output but the sink's, with the
@@ -289,14 +370,15 @@ pub fn picker_entries(
         .map(|name| {
             let transport = transport_of(transports, &name);
             let bt = if uses_classic_link(transport) { link_state(&name, paired) } else { Some(true) };
-            PickerDevice { bt, le: transport == Some(Transport::LeAudio), label: short_label(&name), name }
+            let quiet = quiet_rank(&name, transport, paired).is_some();
+            PickerDevice { bt, le: transport == Some(Transport::LeAudio), label: short_label(&name), name, quiet }
         })
         .collect()
 }
 
 /// The JSON text of a device list.
 pub fn picker_json(entries: &[PickerDevice]) -> String {
-    let list: Vec<Value> = entries.iter().map(|d| json!({ "name": d.name, "bt": d.bt, "le": d.le, "label": d.label })).collect();
+    let list: Vec<Value> = entries.iter().map(|d| json!({ "name": d.name, "bt": d.bt, "le": d.le, "label": d.label, "quiet": d.quiet })).collect();
     Value::Array(list).to_string()
 }
 
@@ -360,9 +442,9 @@ pub fn state_json(settings: &Settings, busy: bool, tick: bool, status: Option<&S
         "stereo": !settings.mono,
         "tick": tick,
         "locked": settings.locked,
-        "left": device_json(&settings.b, status.map(|s| &s.b)),
-        "right": device_json(&settings.a, status.map(|s| &s.a)),
-        "sink": device_json(&settings.src, status.map(|s| &s.sink)),
+        "left": device_json(&settings.b, status.map(|s| &s.b), ear_state_word(&settings.src, &settings.b, status.map(|s| &s.b))),
+        "right": device_json(&settings.a, status.map(|s| &s.a), ear_state_word(&settings.src, &settings.a, status.map(|s| &s.a))),
+        "sink": device_json(&settings.src, status.map(|s| &s.sink), device_state_word(&settings.src, status.map(|s| &s.sink))),
         "error": status.and_then(|s| s.default_device_error.clone()),
         "profiles": profiles,
         "profile": settings.active().map(|p| p.id.as_str()),
@@ -373,7 +455,8 @@ pub fn state_json(settings: &Settings, busy: bool, tick: bool, status: Option<&S
 /// The `settings` part of the state: what the settings screen shows. A switch
 /// is `null` where the platform has no such thing. `sources` are the outputs
 /// Windows could play into: all but the two in the ears, which would feed back.
-pub fn settings_json(settings: &Settings, autostart: Option<bool>, devices: Option<&[String]>) -> Value {
+/// `recent` holds the delays of the last connections, newest first.
+pub fn settings_json(settings: &Settings, autostart: Option<bool>, devices: Option<&[String]>, recent: &[i32]) -> Value {
     let sources: Vec<Value> = devices
         .unwrap_or_default()
         .iter()
@@ -391,6 +474,7 @@ pub fn settings_json(settings: &Settings, autostart: Option<bool>, devices: Opti
         "source": short_label(&settings.src),
         "sources": sources,
         "version": env!("CARGO_PKG_VERSION"),
+        "recent": recent,
     })
 }
 
@@ -408,12 +492,14 @@ pub struct Glance {
     /// Per backend index: short device name and what it is doing (the words of
     /// the state object).
     pub ears: [(String, &'static str); 2],
+    /// Per backend index: the ear plays over Bluetooth (classic or LE).
+    pub bt: [bool; 2],
 }
 
 impl Glance {
     pub fn new(settings: &Settings, tick: bool, status: Option<&Status>) -> Self {
         let ear = |needle: &str, d: Option<&DeviceStatus>| {
-            (short_label(d.and_then(|d| d.name.as_deref()).unwrap_or(needle)), device_state_word(needle, d))
+            (short_label(d.and_then(|d| d.name.as_deref()).unwrap_or(needle)), ear_state_word(&settings.src, needle, d))
         };
         Self {
             on: settings.enabled,
@@ -421,7 +507,15 @@ impl Glance {
             offset: settings.effective_offset(status.is_some_and(Status::le_active)),
             profile: settings.active().map(|p| (p.id.clone(), p.name.clone())),
             ears: [ear(&settings.a, status.map(|s| &s.a)), ear(&settings.b, status.map(|s| &s.b))],
+            bt: [status.map(|s| &s.a), status.map(|s| &s.b)].map(|d| d.and_then(bt_link).is_some()),
         }
+    }
+
+    /// Takes a tick and delay as already told, so ending a check makes no card
+    /// for what happened during it; everything else stays news.
+    pub fn settle(&mut self, tick: bool, offset: i32) {
+        self.tick = tick;
+        self.offset = offset;
     }
 
     /// Ears whose device should play but does not, as the icon wants them: left, right.
@@ -451,12 +545,28 @@ pub fn note(before: &Glance, now: &Glance) -> Option<Value> {
             ("missing" | "error", "playing") => "back",
             _ => continue,
         };
-        return Some(json!({ "kind": kind, "ear": ear, "label": label }));
+        let mut card = json!({ "kind": kind, "ear": ear, "label": label });
+        // A Bluetooth ear is back and the other one plays: the delay may
+        // differ from last time, so offer to check it.
+        if kind == "back" && now.bt[i] && now.ears[1 - i].1 == "playing" {
+            card["ask"] = true.into();
+        }
+        return Some(card);
     }
     if before.tick != now.tick {
         return Some(json!({ "kind": "tick", "on": now.tick }));
     }
     (before.offset != now.offset).then(|| json!({ "kind": "delay", "ms": now.offset }))
+}
+
+/// What becomes of `news` while the card may be in a check: the card to show,
+/// and whether the check ends. Tick and delay changes are the check itself.
+pub fn check_news(checking: bool, news: Option<Value>) -> (Option<Value>, bool) {
+    match news {
+        Some(n) if checking && matches!(n["kind"].as_str(), Some("tick" | "delay")) => (None, false),
+        Some(n) => (Some(n), checking),
+        None => (None, false),
+    }
 }
 
 // ---- profiles ---------------------------------------------------------------
@@ -489,12 +599,6 @@ fn text_field(v: Option<&Value>) -> Option<String> {
         Some(Value::String(s)) if !s.contains(['\r', '\n']) => Some(s.trim().to_string()),
         _ => None,
     }
-}
-
-/// Whether two ear device texts select the same device (either one selects
-/// the other's device, as the session would match them). Empty is no device.
-pub fn same_device(a: &str, b: &str) -> bool {
-    !a.is_empty() && !b.is_empty() && (duoear::session::name_matches(a, b) || duoear::session::name_matches(b, a))
 }
 
 /// Parses and validates the JSON of `profile:save`: 1 to [`MAX_PROFILES`]
@@ -967,14 +1071,15 @@ mod tests {
         let devices: Vec<String> =
             ["Kulaklık (EarPods)", "Kulaklıklar (Aid)", "Realtek Digital Output (Realtek(R) Audio)", "Hoparlör (USB)"].map(String::from).into();
         let s = Settings { a: "EarPods".into(), b: "Aid".into(), src: "Realtek Digital Output".into(), ..Settings::default() };
-        let v = settings_json(&s, Some(true), Some(&devices));
+        let v = settings_json(&s, Some(true), Some(&devices), &[185, 190]);
+        assert_eq!(v["recent"], json!([185, 190]));
         let list: Vec<_> = v["sources"].as_array().unwrap().iter().map(|d| (d["label"].as_str().unwrap(), d["on"].as_bool().unwrap())).collect();
         assert_eq!(list, [("Realtek Digital Output", true), ("USB", false)]);
         assert_eq!((&v["autostart"], &v["source"]), (&json!(true), &json!("Realtek Digital Output")));
         // No ear chosen hides nothing, no list yet is an empty list, no autostart on this platform is null.
-        let v = settings_json(&Settings { a: String::new(), b: String::new(), ..s }, None, Some(&devices));
+        let v = settings_json(&Settings { a: String::new(), b: String::new(), ..s }, None, Some(&devices), &[]);
         assert_eq!((v["sources"].as_array().unwrap().len(), &v["autostart"]), (4, &Value::Null));
-        assert_eq!(settings_json(&Settings::default(), None, None)["sources"], json!([]));
+        assert_eq!(settings_json(&Settings::default(), None, None, &[])["sources"], json!([]));
     }
 
     fn glance() -> Glance {
@@ -984,6 +1089,7 @@ mod tests {
             offset: 180,
             profile: Some(("p1".into(), "Ev".into())),
             ears: [("EarPods".into(), "playing"), ("Aid".into(), "playing")],
+            bt: [false, false],
         }
     }
 
@@ -1472,7 +1578,7 @@ mod tests {
             "Hoparlör (Steam Streaming Speakers)",
         ]);
         let list = picker_entries(&devices, &paired, &[], "Steam");
-        let want = |name: &str, bt: Option<bool>, label: &str| PickerDevice { name: name.into(), bt, le: false, label: label.into() };
+        let want = |name: &str, bt: Option<bool>, label: &str| PickerDevice { name: name.into(), bt, le: false, label: label.into(), quiet: false };
         assert_eq!(
             list,
             vec![
@@ -1483,7 +1589,7 @@ mod tests {
             "the sink is not listed"
         );
         let json: Value = serde_json::from_str(&picker_json(&list)).unwrap();
-        assert_eq!(json[1], json!({ "name": "Kulaklık (EarPods)", "bt": null, "le": false, "label": "EarPods" }));
+        assert_eq!(json[1], json!({ "name": "Kulaklık (EarPods)", "bt": null, "le": false, "label": "EarPods", "quiet": false }));
         assert_eq!(json[2]["bt"], false);
         // A link going down changes the list, which is what makes the host push it again.
         let down = vec![PairedDevice { name: "L-Phonak işitme cihazı".into(), connected: false }];
@@ -1504,8 +1610,114 @@ mod tests {
         assert_eq!(parse_command("set:bridge:0"), Some(Command::LipSyncBridge(false)));
         assert_eq!(parse_command("set:bridge:2"), None);
         let mut s = settings();
-        assert_eq!(settings_json(&s, None, None)["bridge"], false);
+        assert_eq!(settings_json(&s, None, None, &[])["bridge"], false);
         s.lip_sync_bridge = true;
-        assert_eq!(settings_json(&s, None, None)["bridge"], true);
+        assert_eq!(settings_json(&s, None, None, &[])["bridge"], true);
+    }
+
+    #[test]
+    fn check_and_report_commands_parse() {
+        assert_eq!(parse_command("note:check:1"), Some(Command::NoteCheck(CheckStep::Start)));
+        assert_eq!(parse_command("note:check:ok"), Some(Command::NoteCheck(CheckStep::Confirm)));
+        assert_eq!(parse_command("note:check:0"), Some(Command::NoteCheck(CheckStep::End)));
+        assert_eq!(parse_command("report"), Some(Command::Report));
+        assert_eq!(parse_command("report:open"), Some(Command::ReportOpen));
+        for bad in ["note:check", "note:check:2", "note:check:ok:1", "report:", "report:https://example.com"] {
+            assert_eq!(parse_command(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_bluetooth_ear_that_returns_beside_a_playing_one_is_asked_about() {
+        let here = Glance { bt: [false, true], ..glance() };
+        let gone = Glance { ears: [here.ears[0].clone(), ("Aid".into(), "missing")], bt: [false, false], ..here.clone() };
+        assert_eq!(note(&gone, &here), Some(json!({ "kind": "back", "ear": "L", "label": "Aid", "ask": true })));
+        // A wired ear (or an unknown transport) is not asked about.
+        assert_eq!(note(&gone, &Glance { bt: [false, false], ..here.clone() }).unwrap().get("ask"), None);
+        // Nothing to compare against while the other ear is silent.
+        let alone = |g: &Glance| Glance { ears: [("EarPods".into(), "missing"), g.ears[1].clone()], ..g.clone() };
+        assert_eq!(note(&alone(&gone), &alone(&here)).unwrap().get("ask"), None);
+    }
+
+    #[test]
+    fn glances_know_which_ears_play_over_bluetooth() {
+        let mut b = status("Aid", DeviceState::Playing);
+        b.transport = Some(Transport::Classic);
+        let mut a = status("Wired", DeviceState::Playing);
+        a.transport = Some(Transport::Wired);
+        let st = session_status(status("Sink", DeviceState::Playing), a, b.clone());
+        assert_eq!(Glance::new(&settings(), false, Some(&st)).bt, [false, true]);
+        assert_eq!(bt_link(&b), Some(Link::Classic));
+        b.transport = Some(Transport::LeAudio);
+        assert_eq!(bt_link(&b), Some(Link::Le));
+        for t in [None, Some(Transport::Bluetooth), Some(Transport::HandsFree), Some(Transport::Wired)] {
+            b.transport = t;
+            assert_eq!(bt_link(&b), None, "{t:?}");
+        }
+        b = DeviceStatus { transport: Some(Transport::Classic), ..status("Aid", DeviceState::Missing) };
+        assert_eq!(bt_link(&b), None, "not playing");
+    }
+
+    #[test]
+    fn a_check_swallows_its_own_changes_and_ends_for_anything_else() {
+        let tick = json!({ "kind": "tick", "on": true });
+        let delay = json!({ "kind": "delay", "ms": 190 });
+        let lost = json!({ "kind": "lost", "ear": "L", "label": "Aid" });
+        assert_eq!(check_news(true, Some(tick.clone())), (None, false));
+        assert_eq!(check_news(true, Some(delay.clone())), (None, false));
+        assert_eq!(check_news(false, Some(delay.clone())), (Some(delay), false));
+        for other in [lost, json!({ "kind": "power", "on": false }), json!({ "kind": "profile", "name": "x" })] {
+            assert_eq!(check_news(true, Some(other.clone())), (Some(other.clone()), true));
+            assert_eq!(check_news(false, Some(other.clone())), (Some(other), false));
+        }
+        assert_eq!(check_news(true, None), (None, false));
+        // What the check changed is no news afterwards; a lost ear still is.
+        let mut seen = glance();
+        seen.settle(false, 195);
+        let after = Glance { offset: 195, ..glance() };
+        assert_eq!(note(&seen, &after), None);
+        let lost = Glance { ears: [after.ears[0].clone(), ("Aid".into(), "missing")], ..after };
+        assert_eq!(note(&seen, &lost).unwrap()["kind"], "lost");
+    }
+
+    #[test]
+    fn no_source_is_a_choice_to_make_and_no_fault_of_the_ears() {
+        let st = session_status(
+            status("", DeviceState::Missing),
+            status("Wired", DeviceState::Error("waiting".into())),
+            status("Aid", DeviceState::Missing),
+        );
+        let s = Settings { src: String::new(), ..settings() };
+        let v = state_json(&s, false, false, Some(&st), None);
+        assert_eq!((&v["sink"]["state"], &v["sink"]["label"]), (&json!("unused"), &json!("")));
+        assert_eq!((&v["right"]["state"], &v["left"]["state"]), (&json!("idle"), &json!("missing")));
+        assert_eq!(Glance::new(&s, false, Some(&st)).lost(), [true, false]);
+        let list = names(&["Phonak"]);
+        assert_eq!(picker_devices(&list, ""), list);
+        assert_eq!(settings_json(&s, None, Some(&list), &[])["sources"][0]["on"], false);
+    }
+
+    #[test]
+    fn device_lines_name_the_state_and_the_error() {
+        let st = session_status(
+            status("Sink", DeviceState::Playing),
+            status("Wired", DeviceState::Error("boom".into())),
+            status("Aid", DeviceState::Missing),
+        );
+        assert_eq!(device_lines(&settings(), Some(&st)), ["source: playing", "left: missing", "right: error: boom"].map(String::from));
+        assert_eq!(device_lines(&Settings { src: String::new(), ..settings() }, None)[0], "source: unused");
+    }
+
+    #[test]
+    fn a_save_takes_a_quiet_source_only_when_the_chosen_one_is_not_there() {
+        let devices = names(&["Kulaklık (EarPods)", "CABLE Input (VB-Audio Virtual Cable)", "Realtek Digital Output (Realtek(R) Audio)"]);
+        let s = Settings { src: String::new(), a: "EarPods".into(), b: String::new(), ..settings() };
+        let pick = |s: &Settings| source_after_save(s, &devices, &[], &[]);
+        assert_eq!(pick(&s).as_deref(), Some("Realtek Digital Output (Realtek(R) Audio)"));
+        assert_eq!(pick(&Settings { src: "Unplugged".into(), ..s.clone() }).as_deref(), Some("Realtek Digital Output (Realtek(R) Audio)"));
+        assert_eq!(pick(&Settings { src: "CABLE".into(), ..s.clone() }), None, "the chosen one is there");
+        // An ear of any profile is not free, not only the active one's.
+        let s = Settings { profiles: vec![Profile::new("p2", "x", "Realtek Digital", "CABLE")], ..s };
+        assert_eq!(pick(&s), None);
     }
 }

@@ -310,6 +310,24 @@ fn input_devices() -> Result<Vec<(String, Device)>> {
         .collect())
 }
 
+/// The default format of every output in English, for the problem report.
+pub fn output_formats() -> Vec<(String, String)> {
+    catch_unwind(|| {
+        output_devices()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, device)| {
+                let format = match device.default_output_config() {
+                    Ok(c) => format!("{} Hz, {} channels, {:?}", c.sample_rate().0, c.channels(), c.sample_format()),
+                    Err(e) => format!("format unreadable: {e}"),
+                };
+                (name, format)
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 /// Case-folds text for device name matching. Unlike plain `str::to_lowercase()`,
 /// Turkish `İ` becomes plain `i` (without a stray combining dot U+0307), while
 /// ASCII `I` still becomes `i` so English device names keep matching.
@@ -574,7 +592,8 @@ impl Worker {
     fn update_default_device(&mut self, sink_name: Option<&str>) {
         let want = self.manage_default && default_device::SUPPORTED;
         if let Some(g) = &self.guard {
-            let stale_sink = sink_name.is_some_and(|n| n != g.sink_name());
+            // No source chosen any more: the old one is handed back too.
+            let stale_sink = self.src.trim().is_empty() || sink_name.is_some_and(|n| n != g.sink_name());
             if !want || stale_sink {
                 if let Some(mut g) = self.guard.take() {
                     self.default_error.restored(g.restore());
@@ -608,6 +627,8 @@ impl Worker {
         if self.sink.is_none() {
             self.status.sink.name = resolved.map(String::from);
             let (state, game_stream) = match resolved {
+                // No source chosen is a normal state, not a fault.
+                None if self.src.trim().is_empty() => (DeviceState::Missing, None),
                 None => (DeviceState::Error(sink_missing_text(&self.src)), None),
                 Some(name) => {
                     let dev = devices.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone());

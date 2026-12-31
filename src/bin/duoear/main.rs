@@ -6,11 +6,13 @@
 mod alarm;
 mod app;
 mod autostart;
+mod delays;
 mod hotkeys;
 mod icon;
 mod instance;
 mod log;
 mod model;
+mod report;
 mod state;
 mod tray;
 

@@ -55,7 +55,7 @@ DuoEar sistem tepsisinde yaşar. Pencere kapalıyken bir şey değişirse küç�
 ## Neler yapar
 
 - **Bütün ayarlar bir bakışta görünür.** Her tuşun çevresindeki ışık onun değeridir: gecikme, iki kulağın sesi, mono ya da stereo.
-- **Bağlantı kopunca durmaz.** İşitme cihazı koparsa kulaklık gecikmesiz çalmaya devam eder, cihaz dönünce yeniden eşitlenir.
+- **Bağlantı kopunca durmaz.** İşitme cihazı koparsa kulaklık gecikmesiz çalmaya devam eder, cihaz dönünce yeniden eşitlenir ve tepsideki kartta gecikmeyi yoklayabilirsin.
 - **Kendisi az gecikme ekler.** Güvenlik tamponu bilgisayarına göre 6 ile 20 ms arasında kalır, ses kesilirse kendiliğinden büyür.
 - **Web videolarını da eşitleyebilir.** İsteğe bağlı [tarayıcı eklentisi](extensions/lip-sync/README.md) görüntüyü sese uyacak kadar bekletir. Deneysel.
 - **Klasik Bluetooth ile LE Audio'yu ayırt eder.** İkisinin gecikmesi ayrı tutulur. LE Audio gerçek bir cihazla henüz denenmedi.
@@ -65,7 +65,7 @@ DuoEar sistem tepsisinde yaşar. Pencere kapalıyken bir şey değişirse küç�
 
 - Windows 11 ve [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (Windows 11'de genellikle hazır gelir)
 - Kablolu bir kulaklık ve Bluetooth işitme cihazı ya da kulaklık
-- Kullanmadığın bir ses çıkışı, örneğin `Realtek Digital Output`
+- Kullanmadığın bir ses çıkışı, örneğin optik çıkış ya da sanal kablo. DuoEar kendisi seçer, bulamazsa sorar
 
 macOS için derleniyor ama gerçek bir Mac'te henüz kullanılmadı.
 
@@ -78,7 +78,7 @@ Zip dosyasını [Releases](https://github.com/kaanvega/duoear/releases/latest) s
 3. Tek tık duyana kadar kadranı çevir. Denediğimiz işitme cihazında klasik Bluetooth için değer 160 ile 215 ms arasında çıktı.
 4. Yanlışlıkla değişmesin diye kilit tuşuna bas.
 
-**Ekranda "Ses kaynağı bulunamadı" mı yazıyor?** DuoEar önce `Realtek Digital Output` adlı çıkışı arar, bu da her bilgisayarda yoktur. Dişliyi aç, **Gelişmiş** altındaki **Ses kaynağı**'ndan dinlemediğin bir çıkış seç, örneğin hoparlörü olmayan bir monitör.
+**Kurulum, Windows'un sesi hangi çıkışa vereceğini mi soruyor?** DuoEar kendiliğinden alabileceği sessiz bir çıkış bulamadı. Dinlemediğin birini seç, örneğin hoparlörü olmayan bir monitör. Sonra değiştirmek istersen dişlide, **Gelişmiş** altındaki **Ses kaynağı**'nda.
 
 Bundan sonra DuoEar tepside durur. Windows ile başlatma gibi ayarlar güç anahtarının yanındaki dişlide. Profil değiştirmek ya da çıkmak için tepsi simgesine sağ tıkla.
 
@@ -114,7 +114,7 @@ Pencere kapalıyken de çalışır. `Ctrl+Alt+Shift` basılıyken:
 
 DuoEar daha yeni ve onu deneyen her kulakla iyileşiyor.
 
-- **Denedin mi?** Cihazını ve işe yarayan gecikmeyi [Issues](https://github.com/kaanvega/duoear/issues) bölümüne yaz. Hata bildiriyorsan `duoear-cli --list` çıktısını da ekle.
+- **Denedin mi?** Cihazını ve işe yarayan gecikmeyi [Issues](https://github.com/kaanvega/duoear/issues) bölümüne yaz. Hata bildiriyorsan ayarların sonundaki **Sorun bildir**'e bas ve kopyaladığını yapıştır.
 - **Beğendin mi?** Yıldız vermen başkalarının onu bulmasını kolaylaştırır.
 - **İki kulağı farklı duyan birini tanıyor musun?** Ona bu sayfayı gönder.
 

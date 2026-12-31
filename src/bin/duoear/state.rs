@@ -64,6 +64,10 @@ pub struct Core {
     /// The tray's "Kurulum…" asked the page to open its setup screen; the pump
     /// does it as soon as the page is ready.
     pub setup_requested: bool,
+    /// Counts the changes the user made to the delay (not profile changes).
+    pub offset_edits: u64,
+    /// The outcome of a problem report the page has not heard of yet.
+    pub reported: Option<bool>,
     /// "Start with Windows" is on. Read from the registry at startup and after
     /// each change, never in the pump.
     pub autostart: bool,
@@ -196,6 +200,8 @@ impl Shared {
                 paired: Vec::new(),
                 transports: Vec::new(),
                 setup_requested: false,
+                offset_edits: 0,
+                reported: None,
                 autostart: false,
             }),
             waker,
@@ -359,7 +365,11 @@ impl Shared {
             return false;
         }
         let le = c.le_active();
-        c.settings.set_offset(model::clamp_offset(ms), le);
+        let ms = model::clamp_offset(ms);
+        if ms != c.settings.effective_offset(le) {
+            c.offset_edits += 1;
+        }
+        c.settings.set_offset(ms, le);
         c.push_to_ctl();
         c.mark_dirty();
         drop(c);
@@ -531,9 +541,23 @@ impl Shared {
         let count = profiles.len();
         c.settings.profiles = profiles;
         c.settings.activate(&active);
+        // First setup never asks for the source when a quiet output is free.
+        let source = c.devices.as_deref().and_then(|d| model::source_after_save(&c.settings, d, &c.transports, &c.paired));
+        if let Some(name) = &source {
+            c.settings.src = name.clone();
+        }
         c.apply_live(&before);
         drop(c);
         log::event(&format!("profiles saved: {count}, active {active:?}"));
+        if let Some(name) = source {
+            log::event(&format!("devices: source chosen: {name:?}"));
+        }
+        self.repaint();
+    }
+
+    /// A problem report was copied (or not): the pump tells the page.
+    pub fn report_done(&self, copied: bool) {
+        self.lock().reported = Some(copied);
         self.repaint();
     }
 
@@ -778,6 +802,34 @@ mod tests {
             assert!(woken.try_recv().is_ok(), "{role:?} {name}");
         }
         assert_eq!(shared.lock().settings.a, "Wired");
+        shared.shutdown();
+    }
+
+    #[test]
+    fn saving_profiles_chooses_a_quiet_source_when_none_is_there() {
+        let settings = Settings { src: String::new(), ..Settings::default() };
+        let shared = Shared::with_writer(Box::new(|| {}), settings, Box::new(|_| {}));
+        let save = r#"{"profiles":[{"id":null,"name":"x","left":"Aid","right":"Wired"}],"active":0}"#;
+        // Without a device list nothing is picked.
+        shared.save_profiles(model::parse_profile_save(save));
+        assert_eq!(shared.lock().settings.src, "");
+        shared.lock().devices = Some(vec!["Aid".into(), "Realtek Digital Output".into(), "Wired".into()]);
+        shared.save_profiles(model::parse_profile_save(save));
+        assert_eq!(shared.lock().settings.src, "Realtek Digital Output");
+        shared.shutdown();
+    }
+
+    #[test]
+    fn only_a_real_change_of_the_delay_counts_as_an_edit() {
+        let shared = shared_with(|_| {});
+        shared.set_offset(10);
+        shared.set_offset(10);
+        shared.set_offset(9999);
+        shared.set_offset(9999);
+        assert_eq!(shared.lock().offset_edits, 2);
+        shared.set_locked(true);
+        shared.set_offset(20);
+        assert_eq!(shared.lock().offset_edits, 2);
         shared.shutdown();
     }
 
