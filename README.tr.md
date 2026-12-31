@@ -47,7 +47,7 @@ DuoEar ilk açılışta her kulağında ne olduğunu sorar. Profiller cihazları
 ## Olan biteni haber verir
 
 <p align="center">
-  <img src="docs/tr/card.gif" width="360" alt="Tepsinin üstünde küçük bir kart: sol kulak kopuyor, yeniden bağlanıyor ve gecikme 200 ms oluyor">
+  <img src="docs/tr/card.gif" width="360" alt="Tepsinin üstünde küçük bir kart: sol kulak kopuyor, yeniden bağlanıyor, kart hâlâ tek tık mı diye soruyor ve gecikme kartın üstünde 200 ms yapılıyor">
 </p>
 
 DuoEar sistem tepsisinde yaşar. Pencere kapalıyken bir şey değişirse küçük bir kart çıkıp haber verir ve kendiliğinden gider. Simge sesle birlikte oynar, kopan işitme cihazını sarı halkayla gösterir.

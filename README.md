@@ -47,7 +47,7 @@ The first time, DuoEar asks what is in each ear. Profiles remember the devices, 
 ## It keeps you posted
 
 <p align="center">
-  <img src="docs/card.gif" width="360" alt="A small card by the tray: the left ear disconnects, connects again, and the delay changes to 200 ms">
+  <img src="docs/card.gif" width="360" alt="A small card by the tray: the left ear disconnects, connects again and the card asks whether it is still one tick, then the delay is set to 200 ms on the card">
 </p>
 
 DuoEar lives in the system tray. When something changes while the window is closed, a small card says so and leaves by itself. The icon moves with the sound and shows a lost hearing aid as an amber ring.
